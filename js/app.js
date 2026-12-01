@@ -198,8 +198,20 @@
     res.forEach(function (it) {
       var card = el.tpl.content.firstElementChild.cloneNode(true);
       setHighlighted(card.querySelector('.card__name'), it.name, words);
-      setHighlighted(card.querySelector('.card__meta'),
-        [it.type, it.manufacturer, it.country].filter(Boolean).join(' · '), words);
+      var meta = card.querySelector('.card__meta');
+      if (it.type) {
+        var chip = document.createElement('span');
+        chip.className = 'chip';
+        setHighlighted(chip, it.type, words);
+        meta.appendChild(chip);
+      }
+      var origin = [it.manufacturer, it.country].filter(Boolean).join(', ');
+      if (origin) {
+        var span = document.createElement('span');
+        setHighlighted(span, origin, words);
+        meta.appendChild(span);
+      }
+      if (!meta.children.length) meta.remove();
       var desc = card.querySelector('.card__desc');
       if (it.description) setHighlighted(desc, it.description, words); else desc.remove();
       var files = card.querySelector('.card__files');
@@ -212,8 +224,13 @@
     el.list.appendChild(frag);
 
     var n = res.length;
-    el.count.textContent = 'Найдено: ' + n + ' ' + plural(n, 'запись', 'записи', 'записей') +
-      (n !== state.items.length ? ' из ' + state.items.length : '');
+    el.count.textContent = 'Найдено ';
+    var num = document.createElement('span');
+    num.className = 'readout';
+    num.textContent = n;
+    el.count.appendChild(num);
+    el.count.appendChild(document.createTextNode(
+      ' ' + (n !== state.items.length ? 'из ' + state.items.length : plural(n, 'запись', 'записи', 'записей'))));
 
     var active = state.q || state.type || state.country || state.format;
     el.reset.hidden = !active;
@@ -237,6 +254,26 @@
     el.type.value = el.country.value = el.format.value = ALL;
     render();
   });
+
+  /* ---------- Тема: navy / светлая ---------- */
+
+  var themeBtn = document.getElementById('theme');
+  var themeMeta = document.querySelector('meta[name="theme-color"]');
+  function currentTheme() {
+    var t = document.documentElement.dataset.theme;
+    if (t) return t;
+    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+  function syncThemeColor() {
+    themeMeta.setAttribute('content', currentTheme() === 'light' ? '#ffffff' : '#0f2445');
+  }
+  themeBtn.addEventListener('click', function () {
+    var next = currentTheme() === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('theme', next); } catch (e) { /* без сохранения */ }
+    syncThemeColor();
+  });
+  syncThemeColor();
 
   function updateOnline() { el.offline.hidden = navigator.onLine; }
   window.addEventListener('online', updateOnline);

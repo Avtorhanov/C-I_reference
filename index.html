@@ -5,7 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ТОиР-справочник</title>
   <meta name="description" content="Справочник документации приборов КИПиА">
-  <meta name="theme-color" content="#1f4e79">
+  <meta name="theme-color" content="#0f2445">
+  <script>
+    // Применяем сохранённую тему до отрисовки, чтобы не мигало
+    try { var t = localStorage.getItem('theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -15,13 +19,20 @@
 </head>
 <body>
   <header class="top">
+   <div class="top__inner">
     <div class="top__row">
       <h1 class="top__title">ТОиР-справочник</h1>
       <span id="offline" class="badge badge--warn" hidden>Офлайн</span>
+      <button id="theme" class="icon-btn" type="button" aria-label="Переключить тему">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>
+        </svg>
+      </button>
     </div>
+    <div class="scale" aria-hidden="true"></div>
     <label class="search">
       <span class="visually-hidden">Поиск</span>
-      <input id="q" type="search" placeholder="Поиск: название, производитель, характеристика…" autocomplete="off" enterkeyhint="search">
+      <input id="q" type="search" placeholder="Поиск: прибор, производитель…" autocomplete="off" enterkeyhint="search">
     </label>
     <div class="controls">
       <select id="f-type" aria-label="Тип прибора"></select>
@@ -37,8 +48,9 @@
     </div>
     <div class="status">
       <span id="count"></span>
-      <button id="reset" type="button" class="link" hidden>Сбросить</button>
+      <button id="reset" type="button" class="link" hidden>Сбросить фильтры</button>
     </div>
+   </div>
   </header>
 
   <main id="list" class="list" aria-live="polite"></main>
