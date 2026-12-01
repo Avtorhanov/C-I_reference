@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ТОиР-справочник</title>
+  <meta name="description" content="Справочник документации приборов КИПиА">
+  <meta name="theme-color" content="#1f4e79">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="ТОиР">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top__row">
+      <h1 class="top__title">ТОиР-справочник</h1>
+      <span id="offline" class="badge badge--warn" hidden>Офлайн</span>
+    </div>
+    <label class="search">
+      <span class="visually-hidden">Поиск</span>
+      <input id="q" type="search" placeholder="Поиск: название, производитель, характеристика…" autocomplete="off" enterkeyhint="search">
+    </label>
+    <div class="controls">
+      <select id="f-type" aria-label="Тип прибора"></select>
+      <select id="f-country" aria-label="Страна производителя"></select>
+      <select id="f-format" aria-label="Формат файла"></select>
+      <select id="sort" aria-label="Сортировка">
+        <option value="name">Название А→Я</option>
+        <option value="name-desc">Название Я→А</option>
+        <option value="added-new">Сначала новые</option>
+        <option value="added-old">Сначала старые</option>
+        <option value="manufacturer">Производитель</option>
+      </select>
+    </div>
+    <div class="status">
+      <span id="count"></span>
+      <button id="reset" type="button" class="link" hidden>Сбросить</button>
+    </div>
+  </header>
+
+  <main id="list" class="list" aria-live="polite"></main>
+
+  <template id="card-tpl">
+    <article class="card">
+      <h2 class="card__name"></h2>
+      <p class="card__meta"></p>
+      <p class="card__desc"></p>
+      <ul class="card__files"></ul>
+      <p class="card__added"></p>
+    </article>
+  </template>
+
+  <script src="js/app.js"></script>
+</body>
+</html>
