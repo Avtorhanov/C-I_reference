@@ -53,11 +53,14 @@ header p{margin:0;color:var(--dim);font-size:15px;max-width:60ch}
 #go{height:52px;background:var(--acc);color:#07101b;border-color:var(--acc);font-weight:600}
 #understood{font-size:13px;color:var(--dim);min-height:20px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .chip{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:13px;padding:2px 8px;border-radius:8px;background:var(--soft);color:var(--acc2)}
+.chip .more{opacity:.7}
+.chip.fix{background:#33240f;color:var(--amber)}
+.chip.kind{background:#11301f;color:var(--green)}
 .ex{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .ex button{min-height:36px;font-size:14px;color:var(--acc2);background:transparent}
 </style>
 <form id="searchForm" role="search" autocomplete="off">
-  <input id="q" type="search" enterkeyhint="search" placeholder="Спросите своими словами: как измерить напряжение…" aria-label="Вопрос">
+  <input id="q" type="search" enterkeyhint="search" placeholder="Спросите своими словами: как выставить ноль, ошибка Е05…" aria-label="Вопрос">
   <button id="go" type="submit">Найти</button>
 </form>
 <div id="understood" aria-live="polite"></div>
@@ -83,6 +86,7 @@ header p{margin:0;color:var(--dim);font-size:15px;max-width:60ch}
 #synText{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:14px;min-height:220px}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .primary{background:var(--acc);color:#07101b;border-color:var(--acc);font-weight:600}
+.libx{margin:12px 0 8px}
 </style>
 <div class="tools">
   <label class="btn" for="file">+ PDF или TXT<input id="file" type="file" accept=".pdf,.txt,.md,application/pdf,text/plain" multiple></label>
@@ -105,11 +109,13 @@ header p{margin:0;color:var(--dim);font-size:15px;max-width:60ch}
   <h2>Библиотека</h2>
   <p class="hint">Хранится в этом браузере. Удаление — двумя касаниями.</p>
   <ul id="libList"></ul>
+  <div class="row libx"><button id="libExport" type="button">Выгрузить текст в файл</button></div>
+  <p class="hint">Файл JSON с текстом документов, заметками и словарём — чтобы проверить поиск на своих вопросах (tests/check.js).</p>
 </section>
 
 <section class="panel" id="pSyn" hidden>
   <h2>Словарь синонимов</h2>
-  <p class="hint">Общий для всех документов. Одна строка — одна группа, слова через «=». Пример: вольтаж = напряжение = V</p>
+  <p class="hint">Общий для всех документов. Одна строка — одна группа: слова или фразы через «=», например: кз = короткое замыкание. Строки без «=» — подписи, в поиске не участвуют.</p>
   <textarea id="synText" spellcheck="false" aria-label="Словарь синонимов"></textarea>
   <div class="row"><button class="primary" id="synSave" type="button">Сохранить словарь</button><button id="synReset" type="button">Вернуть стандартный</button></div>
 </section>
@@ -134,7 +140,7 @@ mark{background:#67a8ff33;color:var(--ink);border-radius:4px;padding:0 2px}
   <ol>
     <li>Добавьте PDF-руководства или текстовые файлы — можно сразу несколько.</li>
     <li>Запишите заметку с объекта, если нужно.</li>
-    <li>Спрашивайте своими словами: «как подать 4–20 мА», «не включается».</li>
+    <li>Спрашивайте своими словами: «как выставить ноль», «ошибка Е05», «не включается».</li>
   </ol>
 </div>
 <div id="results" aria-live="polite"></div>
@@ -144,7 +150,7 @@ footer{margin-top:28px;font-size:13px;color:var(--dim);border-top:1px solid var(
 footer p{margin:0 0 6px}
 </style>
 <footer>
-  <p>Ищет по словам с учётом русских окончаний («переключить» найдёт «переключение»), по синонимам и по близости слов. Порядок: сколько слов вопроса совпало, стоят ли они рядом, насколько редкие.</p>
+  <p>Ищет по словам с учётом окончаний («калибровка» найдёт «калибровать», «показывает» — «показания»), по словарю синонимов и по близости слов. Понимает коды и числа («Е05» = «E05», Pt100 ≠ Pt1000), исправляет опечатки и неверную раскладку. Порядок: сколько слов совпало, подходит ли раздел к вопросу («какое…» → характеристики, «почему не…» → неисправности), стоят ли слова рядом, насколько они редкие.</p>
   <p>Пока не умеет: читать сканы и текст на картинках (нужно распознавание), искать по смыслу без общих слов. PDF читается модулем pdf.js: он загружается при первом открытии страницы, дальше работает без сети.</p>
 </footer>
 </div>
@@ -182,7 +188,7 @@ footer p{margin:0 0 6px}
 <script>
 {
 const $ = s => document.querySelector(s);
-const { Engine, DEFAULT_SYNONYMS, esc } = window.OfflineSearch;
+const { Engine, DEFAULT_SYNONYMS, SYNONYMS_VERSION, esc } = window.OfflineSearch;
 const E = new Engine(), docs = new Map(), files = new Map(), pdfCache = new Map();
 const PDF = () => window.pdfjsLib;
 if (PDF()) PDF().GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -198,25 +204,37 @@ function idb(store, mode, fn) { return new Promise((res, rej) => { const t = db.
 async function save(doc, buf) { if (!db) return false; try { await idb('docs', 'readwrite', s => s.put(doc)); if (buf) await idb('files', 'readwrite', s => s.put(buf, doc.id)); return true; } catch (e) { return false; } }
 async function fileOf(id) { if (files.has(id)) return files.get(id); if (!db) return null; try { const b = await idb('files', 'readonly', s => s.get(id)); if (b) files.set(id, b); return b || null; } catch (e) { return null; } }
 
-/* чтение PDF: текст по страницам */
+/* чтение PDF: текст по страницам; строки крупнее основного шрифта помечаются «## » — по ним документ режется на разделы */
 async function pdfText(buf, name) {
-  const pdf = await PDF().getDocument({ data: new Uint8Array(buf.slice(0)) }).promise, out = [];
+  const pdf = await PDF().getDocument({ data: new Uint8Array(buf.slice(0)) }).promise, pages = [], sizes = new Map();
   for (let i = 1; i <= pdf.numPages; i++) {
     status(`«${name}»: страница ${i} из ${pdf.numPages}`);
     const page = await pdf.getPage(i), tc = await page.getTextContent();
-    let t = '', ly = null, lx = null;
+    let t = '', ly = null, lx = null, ln = 0; const hs = [];
     for (const it of tc.items) {
       if (typeof it.str !== 'string') continue;
       const x = it.transform ? it.transform[4] : 0, y = it.transform ? it.transform[5] : 0;
-      if (ly !== null && Math.abs(y - ly) > 2) { if (t && !t.endsWith('\n')) t += '\n'; }
+      if (ly !== null && Math.abs(y - ly) > 2) { if (t && !t.endsWith('\n')) { t += '\n'; ln++; } }
       else if (lx !== null && x - lx > 1.5 && it.str && t && !/\s$/.test(t) && !/^\s/.test(it.str)) t += ' ';
-      t += it.str; if (it.hasEOL) t += '\n';
+      t += it.str;
+      const h = Math.round(it.height || (it.transform ? Math.hypot(it.transform[2], it.transform[3]) : 0)), n = it.str.trim().length;
+      if (n && h) { hs[ln] = Math.max(hs[ln] || 0, h); sizes.set(h, (sizes.get(h) || 0) + n); }
+      if (it.hasEOL) { t += '\n'; ln++; }
       if (it.str || !it.hasEOL) { ly = y; lx = x + (it.width || 0); }
     }
-    out.push(t); page.cleanup();
+    pages.push({ t, hs }); page.cleanup();
   }
   pdf.destroy();
-  return out;
+  return markHeadings(pages, sizes);
+}
+function markHeadings(pages, sizes) {
+  let body = 0, most = 0;
+  for (const [h, n] of sizes) if (n > most) { most = n; body = h; }                        // основной шрифт — им набрано больше всего текста
+  const head = (l, h) => body > 0 && h >= body * 1.2 && l.length >= 3 && l.length <= 90 && /\p{L}\p{L}/u.test(l) && !/[,;]$/.test(l) && !l.startsWith('#');
+  let all = 0, heads = 0, hchars = 0;
+  for (const p of pages) p.t.split('\n').forEach((l, i) => { const x = l.trim(); all += x.length; if (x && head(x, p.hs[i] || 0)) { heads++; hchars += x.length; } });
+  const use = heads > 0 && (heads <= 3 || hchars <= all * 0.3);                            // крупного текста слишком много — это не заголовки
+  return pages.map(p => (use ? p.t.split('\n').map((l, i) => (l.trim() && head(l.trim(), p.hs[i] || 0) ? '## ' + l.trim() : l)).join('\n') : p.t));
 }
 async function addFiles(list) {
   for (const f of list) {
@@ -264,6 +282,26 @@ $('#libList').addEventListener('click', async e => {
   if (db) { try { await idb('docs', 'readwrite', s => s.delete(id)); await idb('files', 'readwrite', s => s.delete(id)); } catch (err) {} }
   status(`«${d ? d.name : 'Документ'}» удалён.`); refresh();
 });
+/* выгрузка текста библиотеки и словаря в JSON — для проверки поиска на своих вопросах (tests/check.js) */
+$('#libExport').addEventListener('click', async () => {
+  const list = [...docs.values()];
+  if (!list.length) { status('Библиотека пуста — выгружать нечего.', 'warn'); return; }
+  const now = new Date(), day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const data = { app: 'toir-spravochnik', kind: 'biblioteka', version: 1, exported: now.toISOString(), synonyms: synActive,
+    docs: list.map(d => ({ id: d.id, name: d.name, kind: d.kind, pages: d.pages, added: d.added })) };
+  const name = `biblioteka-${day}.json`, blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const done = `Выгружен текст ${list.length} материалов и словарь. Файл можно прислать для проверки поиска.`;
+  let dl = null;
+  try { if (window.claude && window.claude.use) dl = await window.claude.use('downloads'); } catch (e) { dl = null; }
+  if (dl) {                                                    // страница открыта в Claude: файл сохраняется через окно подтверждения
+    try { await dl.save({ filename: name, data: blob }); status(done, 'ok'); }
+    catch (e) { status(e && e.code === 'declined' ? 'Выгрузка отменена.' : 'Сохранить файл здесь не получилось — откройте страницу в браузере.', 'warn'); }
+    return;
+  }
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+  status(done, 'ok');
+});
 function refresh() {
   const list = [...docs.values()].sort((a, b) => b.added - a.added), st = E.stats();
   $('#libCount').textContent = list.length;
@@ -272,21 +310,28 @@ function refresh() {
   $('#empty').hidden = list.length > 0;
   const ex = $('#examples');
   ex.hidden = !list.length || !!$('#q').value.trim();
-  ex.innerHTML = ['как измерить напряжение', 'не включается', 'как обновить прошивку'].map(q => `<button type="button">${q}</button>`).join('');
+  ex.innerHTML = ['как выставить ноль', 'какое напряжение питания', 'не включается'].map(q => `<button type="button">${q}</button>`).join('');
   run();
 }
 $('#examples').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { $('#q').value = b.textContent; run(); } });
 
 /* поиск */
+const look = a => a.replace(/[авекмнорстух]/g, c => 'abekmhopctyx'['авекмнорстух'.indexOf(c)]);   // «е» и «e» на вид одинаковы — показываем один раз
+const chip = g => {
+  const seen = new Set(), a = g.alts.filter(x => !seen.has(look(x)) && seen.add(look(x)));
+  return `<span class="chip">${esc(a.slice(0, 3).join(' / '))}${a.length > 3 ? ` <span class="more">+${a.length - 3}</span>` : ''}</span>`;
+};
 function run() {
   const q = $('#q').value.trim();
   $('#examples').hidden = !docs.size || !!q;
   if (!q || !docs.size) { $('#results').innerHTML = ''; $('#understood').innerHTML = ''; return; }
   last = E.search(q, 15);
+  const fixed = last.fixes.length ? 'Исправлено: ' + last.fixes.map(f => `<span class="chip fix">${esc(f.from)} → ${esc(f.to)}</span>`).join('') + ' ' : '';
+  const kind = last.intents.length ? `<span class="chip kind">раздел: ${esc(last.intents.map(x => x.name).join(', '))}</span>` : '';
   $('#understood').innerHTML = last.groups.length
-    ? 'Ищу: ' + last.groups.map(g => `<span class="chip">${g.alts.map(esc).join(' / ')}</span>`).join('') + `<span>· ${last.total} фрагм. · ${last.ms} мс</span>` : 'В вопросе нет слов для поиска';
+    ? fixed + 'Ищу: ' + last.groups.filter(g => !g.pseudo).map(chip).join('') + kind + `<span>· ${last.total} фрагм. · ${last.ms} мс</span>` : 'В вопросе нет слов для поиска';
   $('#results').innerHTML = last.results.length ? last.results.map((x, i) =>
-    `<article class="res" data-i="${i}" tabindex="0"><div class="meta"><span>${esc(x.chunk.docName)}</span>${pages(x.chunk)}</div><h3>${esc(title(x.chunk))}</h3><p>${x.snippet}</p><div class="cov">совпало слов: ${x.cover} из ${x.of}</div></article>`).join('')
+    `<article class="res" data-i="${i}" tabindex="0"><div class="meta"><span>${esc(x.chunk.docName)}</span>${pages(x.chunk)}</div><h3>${esc(title(x.chunk))}</h3><p>${x.snippet}</p><div class="cov">${x.of ? `совпало слов: ${x.cover} из ${x.of}` : 'по признакам неисправности'}${x.fit === 2 ? ' · подходящий раздел' : ''}</div></article>`).join('')
     : '<p class="empty">Ничего не нашлось. Спросите другими словами или добавьте синоним в словарь.</p>';
 }
 $('#q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 250); });
@@ -331,11 +376,23 @@ $('#vPrev').addEventListener('click', () => { if (view && view.page > 1) { view.
 $('#vNext').addEventListener('click', () => { const d = view && docs.get(view.x.chunk.docId); if (d && view.page < d.pages.length) { view.page++; drawPage(); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && view) closeViewer(); });
 
-/* словарь синонимов */
-const SYN_KEY = 'toir-poisk-synonyms';
-let synSaved = null; try { synSaved = localStorage.getItem(SYN_KEY); } catch (e) {}
-$('#synText').value = synSaved || DEFAULT_SYNONYMS; E.setSynonyms($('#synText').value);
-$('#synSave').addEventListener('click', () => { E.setSynonyms($('#synText').value); try { localStorage.setItem(SYN_KEY, $('#synText').value); } catch (e) {} status('Словарь синонимов обновлён.', 'ok'); run(); });
+/* словарь синонимов: свой хранится в браузере; новые строки стандартного словаря дописываются к нему один раз */
+const SYN_KEY = 'toir-poisk-synonyms', SYN_VER = 'toir-poisk-synonyms-version';
+let synSaved = null, synVer = 1, synAdded = 0;
+try { synSaved = localStorage.getItem(SYN_KEY); synVer = +(localStorage.getItem(SYN_VER) || 1); } catch (e) {}
+let synActive = synSaved || DEFAULT_SYNONYMS;
+if (synSaved && synVer < SYNONYMS_VERSION) {
+  const have = new Set(synSaved.split(/\r?\n/).map(s => s.trim()));
+  const add = DEFAULT_SYNONYMS.split('\n').filter(l => l.trim() && !have.has(l.trim()));
+  if (add.length) { synActive = synSaved.replace(/\s+$/, '') + '\n' + add.join('\n'); synAdded = add.filter(l => l.includes('=')).length; }
+  try { localStorage.setItem(SYN_KEY, synActive); localStorage.setItem(SYN_VER, String(SYNONYMS_VERSION)); } catch (e) {}
+}
+$('#synText').value = synActive; E.setSynonyms(synActive);
+$('#synSave').addEventListener('click', () => {
+  synActive = $('#synText').value; E.setSynonyms(synActive);
+  try { localStorage.setItem(SYN_KEY, synActive); localStorage.setItem(SYN_VER, String(SYNONYMS_VERSION)); } catch (e) {}
+  status('Словарь синонимов обновлён.', 'ok'); run();
+});
 $('#synReset').addEventListener('click', () => { $('#synText').value = DEFAULT_SYNONYMS; $('#synSave').click(); });
 
 /* запуск */
@@ -346,6 +403,7 @@ $('#synReset').addEventListener('click', () => { $('#synText').value = DEFAULT_S
     for (const d of all || []) { docs.set(d.id, d); E.addDoc(d); }
   } catch (e) { db = null; status('Хранилище браузера недоступно: документы будут доступны до закрытия страницы.', 'warn'); }
   refresh();
+  if (synAdded) status(`В ваш словарь синонимов добавлены новые строки из стандартного: ${synAdded}.`, 'ok');
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   if (!PDF()) status('Модуль чтения PDF не загрузился. Текстовые файлы и заметки работают.', 'warn');
