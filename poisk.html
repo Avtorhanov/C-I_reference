@@ -124,9 +124,9 @@ header p{margin:0;color:var(--dim);font-size:15px;max-width:60ch}
   <ul id="libList"></ul>
   <div class="row libx"><button id="libExport" type="button">Выгрузить текст в файл</button></div>
   <p class="hint">Файл JSON с текстом документов, распознанным текстом, заметками и словарём — чтобы проверить поиск на своих вопросах (tests/check.js).</p>
-  <h2 style="margin-top:18px">Распознавание</h2>
+  <div id="ocrSet"><h2 style="margin-top:18px">Распознавание</h2>
   <div class="seg" role="group" aria-label="Движок распознавания" id="engSeg"><button type="button" data-eng="auto">Авто</button><button type="button" data-eng="tess">Tesseract</button><button type="button" data-eng="pp">PP-OCRv5</button></div>
-  <p class="hint">Авто: сканы страниц читает Tesseract, фото и картинки на страницах — PP-OCRv5 (бумага под углом, тень, подписи на схемах). Всё на телефоне, без сети: модели загружаются один раз вместе с приложением.</p>
+  <p class="hint">Авто: сканы страниц читает Tesseract, фото и картинки на страницах — PP-OCRv5 (бумага под углом, тень, подписи на схемах). Всё на телефоне, без сети: модели загружаются один раз вместе с приложением.</p></div>
 </section>
 
 <section class="panel" id="pSyn" hidden>
@@ -306,8 +306,8 @@ async function addFiles(list) {
       const kept = await save(doc, buf);
       if (plan.length && OCR()) { for (const j of plan) enqueue(doc.id, j.p, j.kind); queued += plan.length; }
       const scans = plan.filter(j => j.kind === 'scan').length, figs = plan.length - scans;
-      const what = img ? 'фото — распознаю текст' : isPdf ? `${pages.length} стр.${scans ? `, сканов ${scans}` : ''}${figs ? `, страниц с картинками и схемами ${figs}` : ''}` : '';
-      status(`«${doc.name}» добавлен${what ? ': ' + what : ''}.${plan.length && !OCR() ? ' Распознавание не загрузилось — пока ищется по названию.' : ''}${kept ? '' : ' Сохранить в браузере не удалось — после закрытия страницы добавьте заново.'}`, kept ? 'ok' : 'warn');
+      const what = img ? (OCR() ? 'фото — распознаю текст' : 'фото') : isPdf ? `${pages.length} стр.${scans ? `, сканов ${scans}` : ''}${figs ? `, страниц с картинками и схемами ${figs}` : ''}` : '';
+      status(`«${doc.name}» добавлен${what ? ': ' + what : ''}.${plan.length && !OCR() ? ' Распознавания здесь нет — фото и сканы ищутся по названию.' : ''}${kept ? '' : ' Сохранить в браузере не удалось — после закрытия страницы добавьте заново.'}`, kept ? 'ok' : 'warn');
     } catch (e) { status(`Не удалось прочитать «${f.name}»: ${e.message || e}`, 'err'); }
   }
   refresh();
@@ -423,6 +423,7 @@ let soon = 0; function refreshSoon() { if (!soon) soon = setTimeout(() => { soon
 function setEng(v) { engPref = v; try { localStorage.setItem(ENG_KEY, v); } catch (e) {} document.querySelectorAll('#engSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.eng === v))); }
 $('#engSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setEng(b.dataset.eng); });
 setEng(engPref);
+$('#ocrSet').hidden = !OCR();
 
 /* заметки, библиотека, панели */
 $('#noteForm').addEventListener('submit', async e => {
