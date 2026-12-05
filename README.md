@@ -76,7 +76,7 @@ node tests/check.js --lib biblioteka.json --q moi-voprosy.json -v
 
 ## Публикация (GitHub Pages)
 
-Settings → Pages → Source: «Deploy from a branch», ветка `main`, папка `/ (root)`. Через пару минут приложение откроется по адресам:
+Settings → Pages → Source: «Deploy from a branch», ветка `main`, папка `/ (root)`. Для закрытого репозитория Pages доступен только на платном тарифе GitHub, на бесплатном репозиторий нужно сделать открытым. Через пару минут приложение откроется по адресам:
 
 - каталог: `https://avtorhanov.github.io/C-I_reference/`;
 - поиск по файлам: `https://avtorhanov.github.io/C-I_reference/poisk.html`.
