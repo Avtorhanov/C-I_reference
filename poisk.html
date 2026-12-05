@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Поиск по файлам · ТОиР-справочник</title>
+<meta name="theme-color" content="#07101b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ТОиР">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: рабочий инструмент наладчика — коротко, по делу, без украшений.
+   IDEA: строка поиска справочника как пульт: вопрос своими словами → фрагмент документа со страницей.
+   PICTURE: сам поиск и выдача — главное на экране; страница PDF открывается поверх с подсветкой.
+   COLOUR and TYPE: тёмно-синяя тема Tag list (#07101b, карточки #111a27, акцент #67a8ff); IBM Plex Sans, страницы и цифры — Plex Mono.
+   LAYOUT: одна колонка до 760px, строка поиска сверху, библиотека/заметка/синонимы раскрываются под ней. */
+:root,:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark;--bg:#07101b;--card:#111a27;--line:#26394f;--btn:#172435;--acc:#67a8ff;--acc2:#a9ccff;--soft:#172d48;--ink:#edf4ff;--dim:#aab8cc;--amber:#f0a24a;--green:#72dca0;--err:#ff867c}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+body.lock{overflow:hidden}
+.wrap{max-width:760px;margin:0 auto;padding:22px max(4vw,16px) 48px}
+button,.btn{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--btn);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+button:focus-visible,.btn:focus-within,input:focus-visible,textarea:focus-visible,.res:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.mono{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.back{display:inline-flex;align-items:center;min-height:44px;margin:-10px 0 4px;color:var(--acc2);text-decoration:none;font-size:15px}
+header h1{font-size:clamp(28px,6vw,36px);line-height:1.05;margin:0 0 6px;font-weight:600;text-wrap:balance}
+header p{margin:0;color:var(--dim);font-size:15px;max-width:60ch}
+.stat{margin-top:8px;font-size:13px;color:var(--acc2)}
+</style>
+<header>
+  <a class="back" href="./">← Каталог</a>
+  <h1>Поиск по библиотеке</h1>
+  <p>Прототип офлайн-поиска ТОиР-справочника. Файлы читаются и ищутся на этом устройстве, на сервер ничего не уходит.</p>
+  <div class="stat mono" id="stat">библиотека пуста</div>
+</header>
+
+<style>
+#searchForm{display:flex;gap:8px;margin:20px 0 8px}
+#q{flex:1;height:52px;padding:0 16px;font:inherit;font-size:16px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:14px}
+#q::placeholder{color:#7f8fa6}
+#go{height:52px;background:var(--acc);color:#07101b;border-color:var(--acc);font-weight:600}
+#understood{font-size:13px;color:var(--dim);min-height:20px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:13px;padding:2px 8px;border-radius:8px;background:var(--soft);color:var(--acc2)}
+.chip .more{opacity:.7}
+.chip.fix{background:#33240f;color:var(--amber)}
+.chip.kind{background:#11301f;color:var(--green)}
+.ex{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.ex button{min-height:36px;font-size:14px;color:var(--acc2);background:transparent}
+</style>
+<form id="searchForm" role="search" autocomplete="off">
+  <input id="q" type="search" enterkeyhint="search" placeholder="Спросите своими словами: как выставить ноль, ошибка Е05…" aria-label="Вопрос">
+  <button id="go" type="submit">Найти</button>
+</form>
+<div id="understood" aria-live="polite"></div>
+<div class="ex" id="examples" hidden></div>
+
+<style>
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 6px}
+.tools input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+.tools [aria-expanded=true]{border-color:var(--acc);color:var(--acc2)}
+.status{font-size:14px;color:var(--dim);min-height:22px;margin:6px 0}
+.status.warn{color:var(--amber)}.status.err{color:var(--err)}.status.ok{color:var(--green)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:8px 0 14px}
+.panel h2{font-size:17px;margin:0 0 10px;font-weight:600}
+.panel p.hint{margin:0 0 10px;color:var(--dim);font-size:14px}
+#libList{list-style:none;margin:0;padding:0}
+#libList li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+#libList li:first-child{border-top:0}
+#libList b{display:block;font-weight:500;overflow-wrap:anywhere}
+#libList span{font-size:13px;color:var(--dim)}
+.del.arm{border-color:var(--err);color:var(--err)}
+.panel input,.panel textarea{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px}
+.panel textarea{min-height:150px;resize:vertical}
+#synText{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:14px;min-height:220px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.primary{background:var(--acc);color:#07101b;border-color:var(--acc);font-weight:600}
+.libx{margin:12px 0 8px}
+</style>
+<div class="tools">
+  <label class="btn" for="file">+ PDF или TXT<input id="file" type="file" accept=".pdf,.txt,.md,application/pdf,text/plain" multiple></label>
+  <button type="button" data-panel="pNote" aria-expanded="false">+ Заметка</button>
+  <button type="button" data-panel="pLib" aria-expanded="false">Библиотека <span class="mono" id="libCount">0</span></button>
+  <button type="button" data-panel="pSyn" aria-expanded="false">Синонимы</button>
+</div>
+<div id="status" class="status" role="status"></div>
+
+<section class="panel" id="pNote" hidden>
+  <h2>Новая заметка</h2>
+  <form id="noteForm">
+    <input id="nTitle" placeholder="Заголовок, например: SG-004A — замер напряжения" aria-label="Заголовок">
+    <textarea id="nText" placeholder="Текст заметки: что делали, что помогло…" aria-label="Текст заметки"></textarea>
+    <div class="row"><button class="primary" type="submit">Сохранить заметку</button></div>
+  </form>
+</section>
+
+<section class="panel" id="pLib" hidden>
+  <h2>Библиотека</h2>
+  <p class="hint">Хранится в этом браузере. Удаление — двумя касаниями.</p>
+  <ul id="libList"></ul>
+  <div class="row libx"><button id="libExport" type="button">Выгрузить текст в файл</button></div>
+  <p class="hint">Файл JSON с текстом документов, заметками и словарём — чтобы проверить поиск на своих вопросах (tests/check.js).</p>
+</section>
+
+<section class="panel" id="pSyn" hidden>
+  <h2>Словарь синонимов</h2>
+  <p class="hint">Общий для всех документов. Одна строка — одна группа: слова или фразы через «=», например: кз = короткое замыкание. Строки без «=» — подписи, в поиске не участвуют.</p>
+  <textarea id="synText" spellcheck="false" aria-label="Словарь синонимов"></textarea>
+  <div class="row"><button class="primary" id="synSave" type="button">Сохранить словарь</button><button id="synReset" type="button">Вернуть стандартный</button></div>
+</section>
+
+<style>
+#results{display:grid;gap:10px;margin-top:6px}
+.res{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;cursor:pointer}
+.res:hover{border-color:#36507a}
+.meta{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--dim)}
+.meta>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pg{flex:none;font-family:"IBM Plex Mono",ui-monospace,monospace;color:var(--acc2);background:var(--soft);border-radius:8px;padding:1px 8px;white-space:nowrap}
+.res h3{font-size:16px;line-height:1.35;margin:6px 0 6px;font-weight:600}
+.res p{margin:0;font-size:15px;color:#d5e0f0;overflow-wrap:anywhere}
+mark{background:#67a8ff33;color:var(--ink);border-radius:4px;padding:0 2px}
+.cov{margin-top:8px;font-size:13px;color:var(--dim)}
+.empty{border:1px dashed var(--line);border-radius:14px;padding:18px 16px;color:var(--dim)}
+.empty b{color:var(--ink);font-weight:600}
+.empty ol{margin:8px 0 0;padding-left:20px}
+</style>
+<div id="empty" class="empty">
+  <b>Библиотека пуста.</b>
+  <ol>
+    <li>Добавьте PDF-руководства или текстовые файлы — можно сразу несколько.</li>
+    <li>Запишите заметку с объекта, если нужно.</li>
+    <li>Спрашивайте своими словами: «как выставить ноль», «ошибка Е05», «не включается».</li>
+  </ol>
+</div>
+<div id="results" aria-live="polite"></div>
+
+<style>
+footer{margin-top:28px;font-size:13px;color:var(--dim);border-top:1px solid var(--line);padding-top:14px}
+footer p{margin:0 0 6px}
+</style>
+<footer>
+  <p>Ищет по словам с учётом окончаний («калибровка» найдёт «калибровать», «показывает» — «показания»), по словарю синонимов и по близости слов. Понимает коды и числа («Е05» = «E05», Pt100 ≠ Pt1000), исправляет опечатки и неверную раскладку. Порядок: сколько слов совпало, подходит ли раздел к вопросу («какое…» → характеристики, «почему не…» → неисправности), стоят ли слова рядом, насколько они редкие.</p>
+  <p>Пока не умеет: читать сканы и текст на картинках (нужно распознавание), искать по смыслу без общих слов. PDF читается модулем pdf.js: он загружается при первом открытии страницы, дальше работает без сети.</p>
+</footer>
+</div>
+
+<style>
+#viewer{position:fixed;inset:0;background:var(--bg);z-index:10;overflow-y:auto;overscroll-behavior:contain}
+.vbar{position:sticky;top:0;z-index:1;display:flex;gap:10px;align-items:center;padding:10px max(4vw,12px);background:#0b1624;border-bottom:1px solid var(--line)}
+.vbar div{flex:1;line-height:1.3}
+.vbar b{display:block;font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vbar span{font-size:13px;color:var(--dim)}
+.vbody{max-width:900px;margin:0 auto;padding:14px max(4vw,12px) 40px}
+.pnav{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:10px}
+#vCanvas{display:block;width:100%;height:auto;background:#fff;border-radius:10px}
+#vNote{font-size:14px;color:var(--amber);margin:8px 0}
+.ph{margin:22px 0 8px;font-size:14px;color:var(--dim);font-weight:500}
+.frag{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.frag h4{margin:0 0 8px;font-size:14px;color:var(--dim);font-weight:500}
+#vText{white-space:pre-line;font-size:15px;overflow-wrap:anywhere}
+</style>
+<div id="viewer" hidden role="dialog" aria-modal="true" aria-labelledby="vDoc">
+  <div class="vbar"><div><b id="vDoc"></b><span id="vSec"></span></div><button id="vClose" type="button" aria-label="Закрыть">✕</button></div>
+  <div class="vbody">
+    <div class="frag"><h4>Найденный фрагмент</h4><div id="vText"></div></div>
+    <div id="vPdf">
+      <h4 class="ph">Страница документа</h4>
+      <div class="pnav"><button id="vPrev" type="button" aria-label="Предыдущая страница">‹</button><span class="mono" id="vPg"></span><button id="vNext" type="button" aria-label="Следующая страница">›</button></div>
+      <div id="vNote"></div>
+      <canvas id="vCanvas"></canvas>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="js/search/engine.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const { Engine, DEFAULT_SYNONYMS, SYNONYMS_VERSION, esc } = window.OfflineSearch;
+const E = new Engine(), docs = new Map(), files = new Map(), pdfCache = new Map();
+const PDF = () => window.pdfjsLib;
+if (PDF()) PDF().GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+let db = null, last = null, view = null, timer = null;
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const title = c => [c.title || (c.kind === 'pdf' ? 'Начало документа' : c.text.split('\n')[0].slice(0, 80)), c.sub].filter(Boolean).join(' › ');
+const pages = c => c.kind === 'note' ? '<span class="pg">заметка</span>' : c.kind === 'pdf' ? `<span class="pg">с. ${c.pages.length > 1 ? c.pages[0] + '–' + c.pages[c.pages.length - 1] : c.pages[0]}</span>` : '';
+function status(msg, kind) { const el = $('#status'); el.textContent = msg || ''; el.className = 'status' + (kind ? ' ' + kind : ''); }
+
+/* хранение в браузере (если доступно) */
+function idbOpen() { return new Promise((res, rej) => { try { const r = indexedDB.open('toir-poisk', 1); r.onupgradeneeded = () => { r.result.createObjectStore('docs', { keyPath: 'id' }); r.result.createObjectStore('files'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }); }
+function idb(store, mode, fn) { return new Promise((res, rej) => { const t = db.transaction(store, mode), q = fn(t.objectStore(store)); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); }
+async function save(doc, buf) { if (!db) return false; try { await idb('docs', 'readwrite', s => s.put(doc)); if (buf) await idb('files', 'readwrite', s => s.put(buf, doc.id)); return true; } catch (e) { return false; } }
+async function fileOf(id) { if (files.has(id)) return files.get(id); if (!db) return null; try { const b = await idb('files', 'readonly', s => s.get(id)); if (b) files.set(id, b); return b || null; } catch (e) { return null; } }
+
+/* чтение PDF: текст по страницам; строки крупнее основного шрифта помечаются «## » — по ним документ режется на разделы */
+async function pdfText(buf, name) {
+  const pdf = await PDF().getDocument({ data: new Uint8Array(buf.slice(0)) }).promise, pages = [], sizes = new Map();
+  for (let i = 1; i <= pdf.numPages; i++) {
+    status(`«${name}»: страница ${i} из ${pdf.numPages}`);
+    const page = await pdf.getPage(i), tc = await page.getTextContent();
+    let t = '', ly = null, lx = null, ln = 0; const hs = [];
+    for (const it of tc.items) {
+      if (typeof it.str !== 'string') continue;
+      const x = it.transform ? it.transform[4] : 0, y = it.transform ? it.transform[5] : 0;
+      if (ly !== null && Math.abs(y - ly) > 2) { if (t && !t.endsWith('\n')) { t += '\n'; ln++; } }
+      else if (lx !== null && x - lx > 1.5 && it.str && t && !/\s$/.test(t) && !/^\s/.test(it.str)) t += ' ';
+      t += it.str;
+      const h = Math.round(it.height || (it.transform ? Math.hypot(it.transform[2], it.transform[3]) : 0)), n = it.str.trim().length;
+      if (n && h) { hs[ln] = Math.max(hs[ln] || 0, h); sizes.set(h, (sizes.get(h) || 0) + n); }
+      if (it.hasEOL) { t += '\n'; ln++; }
+      if (it.str || !it.hasEOL) { ly = y; lx = x + (it.width || 0); }
+    }
+    pages.push({ t, hs }); page.cleanup();
+  }
+  pdf.destroy();
+  return markHeadings(pages, sizes);
+}
+function markHeadings(pages, sizes) {
+  let body = 0, most = 0;
+  for (const [h, n] of sizes) if (n > most) { most = n; body = h; }                        // основной шрифт — им набрано больше всего текста
+  const head = (l, h) => body > 0 && h >= body * 1.2 && l.length >= 3 && l.length <= 90 && /\p{L}\p{L}/u.test(l) && !/[,;]$/.test(l) && !l.startsWith('#');
+  let all = 0, heads = 0, hchars = 0;
+  for (const p of pages) p.t.split('\n').forEach((l, i) => { const x = l.trim(); all += x.length; if (x && head(x, p.hs[i] || 0)) { heads++; hchars += x.length; } });
+  const use = heads > 0 && (heads <= 3 || hchars <= all * 0.3);                            // крупного текста слишком много — это не заголовки
+  return pages.map(p => (use ? p.t.split('\n').map((l, i) => (l.trim() && head(l.trim(), p.hs[i] || 0) ? '## ' + l.trim() : l)).join('\n') : p.t));
+}
+async function addFiles(list) {
+  for (const f of list) {
+    const isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
+    try {
+      let pages, buf = null;
+      if (isPdf) {
+        if (!PDF()) throw new Error('модуль чтения PDF не загрузился. Откройте страницу один раз при интернете');
+        status(`Читаю «${f.name}»…`); buf = await f.arrayBuffer(); pages = await pdfText(buf, f.name);
+      } else pages = [await f.text()];
+      const doc = { id: uid(), name: f.name.replace(/\.[^.]+$/, ''), kind: isPdf ? 'pdf' : 'text', pages, added: Date.now(), size: f.size };
+      docs.set(doc.id, doc); E.addDoc(doc); if (buf) files.set(doc.id, buf);
+      const kept = await save(doc, buf);
+      const scan = isPdf && pages.join('').replace(/\s/g, '').length < 40 * pages.length;
+      if (scan) status(`«${doc.name}» добавлен, но текста почти нет — похоже на скан. Сканам нужно распознавание, его в прототипе пока нет.`, 'warn');
+      else status(`«${doc.name}» добавлен: ${isPdf ? pages.length + ' стр., ' : ''}${E.chunksOf(doc.id)} фрагм.${kept ? '' : ' Сохранить в браузере не удалось — после закрытия страницы добавьте заново.'}`, kept ? 'ok' : 'warn');
+    } catch (e) { status(`Не удалось прочитать «${f.name}»: ${e.message || e}`, 'err'); }
+  }
+  refresh();
+}
+$('#file').addEventListener('change', e => { const l = [...e.target.files]; e.target.value = ''; if (l.length) addFiles(l); });
+
+/* заметки, библиотека, панели */
+$('#noteForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const t = $('#nTitle').value.trim(), x = $('#nText').value.trim();
+  if (!x) { $('#nText').focus(); return; }
+  const doc = { id: uid(), name: t || x.split(/\s+/).slice(0, 6).join(' '), kind: 'note', pages: [x], added: Date.now() };
+  docs.set(doc.id, doc); E.addDoc(doc); const kept = await save(doc);
+  $('#nTitle').value = ''; $('#nText').value = ''; panel(null);
+  status(`Заметка «${doc.name}» сохранена${kept ? '' : ' до закрытия страницы'}.`, 'ok'); refresh();
+});
+function panel(id) {
+  for (const p of ['pNote', 'pLib', 'pSyn']) {
+    const el = $('#' + p), on = p === id && el.hidden;
+    el.hidden = !on; $(`[data-panel="${p}"]`).setAttribute('aria-expanded', String(on));
+  }
+}
+document.querySelectorAll('[data-panel]').forEach(b => b.addEventListener('click', () => panel(b.dataset.panel)));
+$('#libList').addEventListener('click', async e => {
+  const b = e.target.closest('.del'); if (!b) return;
+  if (!b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = 'Точно удалить?'; setTimeout(() => { b.classList.remove('arm'); b.textContent = 'Удалить'; }, 3000); return; }
+  const id = b.dataset.id, d = docs.get(id);
+  docs.delete(id); files.delete(id); pdfCache.delete(id); E.removeDoc(id);
+  if (db) { try { await idb('docs', 'readwrite', s => s.delete(id)); await idb('files', 'readwrite', s => s.delete(id)); } catch (err) {} }
+  status(`«${d ? d.name : 'Документ'}» удалён.`); refresh();
+});
+/* выгрузка текста библиотеки и словаря в JSON — для проверки поиска на своих вопросах (tests/check.js) */
+$('#libExport').addEventListener('click', async () => {
+  const list = [...docs.values()];
+  if (!list.length) { status('Библиотека пуста — выгружать нечего.', 'warn'); return; }
+  const now = new Date(), day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const data = { app: 'toir-spravochnik', kind: 'biblioteka', version: 1, exported: now.toISOString(), synonyms: synActive,
+    docs: list.map(d => ({ id: d.id, name: d.name, kind: d.kind, pages: d.pages, added: d.added })) };
+  const name = `biblioteka-${day}.json`, blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const done = `Выгружен текст ${list.length} материалов и словарь. Файл можно прислать для проверки поиска.`;
+  let dl = null;
+  try { if (window.claude && window.claude.use) dl = await window.claude.use('downloads'); } catch (e) { dl = null; }
+  if (dl) {                                                    // страница открыта в Claude: файл сохраняется через окно подтверждения
+    try { await dl.save({ filename: name, data: blob }); status(done, 'ok'); }
+    catch (e) { status(e && e.code === 'declined' ? 'Выгрузка отменена.' : 'Сохранить файл здесь не получилось — откройте страницу в браузере.', 'warn'); }
+    return;
+  }
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+  status(done, 'ok');
+});
+function refresh() {
+  const list = [...docs.values()].sort((a, b) => b.added - a.added), st = E.stats();
+  $('#libCount').textContent = list.length;
+  $('#stat').textContent = list.length ? `${st.docs} док. · ${st.chunks} фрагм. · ${st.terms} слов в индексе` : 'библиотека пуста';
+  $('#libList').innerHTML = list.length ? list.map(d => `<li><div><b>${esc(d.name)}</b><span>${d.kind === 'pdf' ? 'PDF · ' + d.pages.length + ' стр.' : d.kind === 'note' ? 'Заметка' : 'Текст'} · ${E.chunksOf(d.id)} фрагм.</span></div><button type="button" class="del" data-id="${esc(d.id)}">Удалить</button></li>`).join('') : '<li><span>Пока пусто</span></li>';
+  $('#empty').hidden = list.length > 0;
+  const ex = $('#examples');
+  ex.hidden = !list.length || !!$('#q').value.trim();
+  ex.innerHTML = ['как выставить ноль', 'какое напряжение питания', 'не включается'].map(q => `<button type="button">${q}</button>`).join('');
+  run();
+}
+$('#examples').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { $('#q').value = b.textContent; run(); } });
+
+/* поиск */
+const look = a => a.replace(/[авекмнорстух]/g, c => 'abekmhopctyx'['авекмнорстух'.indexOf(c)]);   // «е» и «e» на вид одинаковы — показываем один раз
+const chip = g => {
+  const seen = new Set(), a = g.alts.filter(x => !seen.has(look(x)) && seen.add(look(x)));
+  return `<span class="chip">${esc(a.slice(0, 3).join(' / '))}${a.length > 3 ? ` <span class="more">+${a.length - 3}</span>` : ''}</span>`;
+};
+function run() {
+  const q = $('#q').value.trim();
+  $('#examples').hidden = !docs.size || !!q;
+  if (!q || !docs.size) { $('#results').innerHTML = ''; $('#understood').innerHTML = ''; return; }
+  last = E.search(q, 15);
+  const fixed = last.fixes.length ? 'Исправлено: ' + last.fixes.map(f => `<span class="chip fix">${esc(f.from)} → ${esc(f.to)}</span>`).join('') + ' ' : '';
+  const kind = last.intents.length ? `<span class="chip kind">раздел: ${esc(last.intents.map(x => x.name).join(', '))}</span>` : '';
+  $('#understood').innerHTML = last.groups.length
+    ? fixed + 'Ищу: ' + last.groups.filter(g => !g.pseudo).map(chip).join('') + kind + `<span>· ${last.total} фрагм. · ${last.ms} мс</span>` : 'В вопросе нет слов для поиска';
+  $('#results').innerHTML = last.results.length ? last.results.map((x, i) =>
+    `<article class="res" data-i="${i}" tabindex="0"><div class="meta"><span>${esc(x.chunk.docName)}</span>${pages(x.chunk)}</div><h3>${esc(title(x.chunk))}</h3><p>${x.snippet}</p><div class="cov">${x.of ? `совпало слов: ${x.cover} из ${x.of}` : 'по признакам неисправности'}${x.fit === 2 ? ' · подходящий раздел' : ''}</div></article>`).join('')
+    : '<p class="empty">Ничего не нашлось. Спросите другими словами или добавьте синоним в словарь.</p>';
+}
+$('#q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 250); });
+$('#searchForm').addEventListener('submit', e => { e.preventDefault(); clearTimeout(timer); run(); $('#q').blur(); });
+$('#results').addEventListener('click', e => { const a = e.target.closest('.res'); if (a) openViewer(+a.dataset.i); });
+$('#results').addEventListener('keydown', e => { const a = e.target.closest('.res'); if (a && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openViewer(+a.dataset.i); } });
+
+/* просмотр: страница PDF + фрагмент с подсветкой */
+async function openViewer(i) {
+  const x = last && last.results[i]; if (!x) return;
+  const c = x.chunk;
+  view = { x, page: c.pages[0] || 1, task: null };
+  $('#vDoc').textContent = c.docName; $('#vSec').textContent = title(c);
+  $('#vText').innerHTML = E.markup(c, x.marks);
+  $('#vNote').textContent = '';
+  $('#viewer').hidden = false; document.body.classList.add('lock'); $('#viewer').scrollTop = 0; $('#vClose').focus();
+  $('#vPdf').hidden = c.kind !== 'pdf';
+  if (c.kind === 'pdf') drawPage();
+}
+async function drawPage() {
+  const c = view.x.chunk, d = docs.get(c.docId), n = d ? d.pages.length : 1;
+  $('#vPg').textContent = `с. ${view.page} из ${n}`;
+  $('#vPrev').disabled = view.page <= 1; $('#vNext').disabled = view.page >= n;
+  const buf = await fileOf(c.docId), cv = $('#vCanvas');
+  if (!buf || !PDF()) { cv.hidden = true; $('#vNote').textContent = 'Страницу показать не получилось — ниже текст найденного фрагмента.'; return; }
+  cv.hidden = false;
+  try {
+    let p = pdfCache.get(c.docId);
+    if (!p) { p = PDF().getDocument({ data: new Uint8Array(buf.slice(0)) }).promise; pdfCache.set(c.docId, p); }
+    const pdf = await p, page = await pdf.getPage(view.page);
+    const w = cv.parentElement.clientWidth || 360, s1 = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: Math.min(4, (w / s1.width) * (window.devicePixelRatio || 1)) });
+    if (view.task) view.task.cancel();
+    cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height);
+    view.task = page.render({ canvasContext: cv.getContext('2d'), viewport: vp });
+    await view.task.promise;
+  } catch (e) { if (!e || e.name !== 'RenderingCancelledException') $('#vNote').textContent = 'Страницу показать не получилось — ниже текст найденного фрагмента.'; }
+}
+function closeViewer() { $('#viewer').hidden = true; document.body.classList.remove('lock'); if (view && view.task) view.task.cancel(); view = null; }
+$('#vClose').addEventListener('click', closeViewer);
+$('#vPrev').addEventListener('click', () => { if (view && view.page > 1) { view.page--; drawPage(); } });
+$('#vNext').addEventListener('click', () => { const d = view && docs.get(view.x.chunk.docId); if (d && view.page < d.pages.length) { view.page++; drawPage(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && view) closeViewer(); });
+
+/* словарь синонимов: свой хранится в браузере; новые строки стандартного словаря дописываются к нему один раз */
+const SYN_KEY = 'toir-poisk-synonyms', SYN_VER = 'toir-poisk-synonyms-version';
+let synSaved = null, synVer = 1, synAdded = 0;
+try { synSaved = localStorage.getItem(SYN_KEY); synVer = +(localStorage.getItem(SYN_VER) || 1); } catch (e) {}
+let synActive = synSaved || DEFAULT_SYNONYMS;
+if (synSaved && synVer < SYNONYMS_VERSION) {
+  const have = new Set(synSaved.split(/\r?\n/).map(s => s.trim()));
+  const add = DEFAULT_SYNONYMS.split('\n').filter(l => l.trim() && !have.has(l.trim()));
+  if (add.length) { synActive = synSaved.replace(/\s+$/, '') + '\n' + add.join('\n'); synAdded = add.filter(l => l.includes('=')).length; }
+  try { localStorage.setItem(SYN_KEY, synActive); localStorage.setItem(SYN_VER, String(SYNONYMS_VERSION)); } catch (e) {}
+}
+$('#synText').value = synActive; E.setSynonyms(synActive);
+$('#synSave').addEventListener('click', () => {
+  synActive = $('#synText').value; E.setSynonyms(synActive);
+  try { localStorage.setItem(SYN_KEY, synActive); localStorage.setItem(SYN_VER, String(SYNONYMS_VERSION)); } catch (e) {}
+  status('Словарь синонимов обновлён.', 'ok'); run();
+});
+$('#synReset').addEventListener('click', () => { $('#synText').value = DEFAULT_SYNONYMS; $('#synSave').click(); });
+
+/* запуск */
+(async () => {
+  try {
+    db = await idbOpen();
+    const all = await idb('docs', 'readonly', s => s.getAll());
+    for (const d of all || []) { docs.set(d.id, d); E.addDoc(d); }
+  } catch (e) { db = null; status('Хранилище браузера недоступно: документы будут доступны до закрытия страницы.', 'warn'); }
+  refresh();
+  if (synAdded) status(`В ваш словарь синонимов добавлены новые строки из стандартного: ${synAdded}.`, 'ok');
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!PDF()) status('Модуль чтения PDF не загрузился. Текстовые файлы и заметки работают.', 'warn');
+})();
+}
+</script>
+</body>
+</html>

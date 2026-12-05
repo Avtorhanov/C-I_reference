@@ -50,6 +50,7 @@ body {
 }
 .top__row { display: flex; align-items: center; gap: 8px; }
 .top__title { font-size: 18px; margin: 0 0 8px; color: var(--accent); }
+.top__link { margin: 0 0 8px auto; padding: 10px 0; font-size: 15px; color: var(--accent); text-decoration: none; white-space: nowrap; }
 
 .search input {
   width: 100%;
