@@ -1,15 +1,22 @@
-/* ТОиР-справочник · офлайн-поиск по документам и заметкам.
+/* ТОиР-справочник · офлайн-поиск по документам, заметкам и распознанному тексту.
    Работает без интернета и без зависимостей:
    - русский стеммер (Snowball) + «семейная» основа: калибровка / калибровать → «калибр», показывает / показания → «показ»;
      лёгкий английский стеммер: calibration / calibrating → «calibr»;
    - документ режется на фрагменты по заголовкам («4.5 …», «## …», 【…】), иначе по страницам; колонтитулы и оглавление убираются;
-   - индекс хранит и слово, и основу; запрос ищется по началу основы, числа — точно (Pt100 ≠ Pt1000, 05 = 5);
+     у подраздела («3.1 Отсечка») помнится раздел («3 Настройка») — по нему понятен тип подраздела;
+   - распознанный текст (сканы, фото, картинки на страницах — doc.ocr) ищется вместе с текстом страницы; ошибки распознавания
+     прощаются: слово, где кириллица перемешана с латиницей («НАRТ», «IР65»), читается в одном алфавите, а слово запроса
+     находит в распознанном тексте похожее слово с ошибкой в одной-двух буквах;
+   - индекс хранит и слово, и основу; запрос ищется по началу основы, числа — точно (Pt100 ≠ Pt1000, 05 = 5, 3,6 = 3.6);
+     «−50 °С» находится по «минус 50» и «50 градусов»;
    - коды и обозначения: «Е05» кириллицей = «E05» латиницей; единица при числе не теряется («24 В»);
    - опечатки («калибравка») и неверная раскладка («rjhhtrnbhjdrf») исправляются, если исправленное слово есть в библиотеке или словаре;
    - синонимы — общий словарь движка: строка «вольтаж = напряжение = V», можно фразы: «кз = короткое замыкание»;
-   - тип вопроса → тип раздела: «какое напряжение» → характеристики, «как выставить ноль» → настройка, «почему не…» → неисправности;
-   - порядок выдачи: сколько предметных слов вопроса совпало → подходит ли раздел к типу вопроса → своя заметка выше документа →
-     сколько совпало всего, с глаголами («выставить», «поменять») → стоят ли слова рядом → BM25 (заголовок ×2).
+   - тип вопроса → тип раздела: «какое напряжение» → характеристики, «как выставить ноль» → настройка, «почему не…» → неисправности,
+     ток вне 3,8–20,5 мА («22 мА», «3,6 мА») → неисправности и коды;
+   - порядок выдачи: сколько понятий вопроса совпало (слова с общим синонимом, «ток» и «мА», — одно понятие) → подходит ли раздел
+     к типу вопроса → совпало ли в заголовке раздела → своя заметка выше документа → сколько совпало всего, с глаголами
+     («выставить», «поменять») → стоят ли слова рядом → BM25 (заголовок ×2).
    Файл: js/search/engine.js. В браузере: window.OfflineSearch, в Node: require('./engine'). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -101,16 +108,45 @@
     }
     return /[ая]$/.test(s) && s.length >= 5 ? s.slice(0, -1) : s;   // включа(ется) → включ(ение)
   }
-  const TOK = /\p{L}+|\p{N}+/gu;
+
+  /* ---------- слова и алфавиты ---------- */
+  // Буквы, одинаковые на вид. Распознавание (и спешка при наборе) путает их внутри слова: «НАRТ», «IР65», «РукоВОдство».
+  // Слово, где есть буквы обоих алфавитов, переводится в тот алфавит, чьи «свои» буквы в нём есть.
+  const L2C = { A: 'А', B: 'В', C: 'С', E: 'Е', H: 'Н', K: 'К', M: 'М', O: 'О', P: 'Р', T: 'Т', X: 'Х', Y: 'У', a: 'а', c: 'с', e: 'е', k: 'к', o: 'о', p: 'р', x: 'х', y: 'у' };
+  const C2L = { 'і': 'i', 'І': 'I' }; for (const k of Object.keys(L2C)) C2L[L2C[k]] = k;
+  function unify(w) {
+    let lat = 0, cyr = 0, latOwn = 0, cyrOwn = 0;
+    for (const ch of w) {
+      const c = ch.charCodeAt(0);
+      if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) { lat++; if (!L2C[ch]) latOwn++; }
+      else if (c >= 0x400 && c <= 0x4ff) { cyr++; if (!C2L[ch]) cyrOwn++; }
+    }
+    if (!lat || !cyr) return w;
+    if (!latOwn) return w.replace(/[A-Za-z]/g, ch => L2C[ch] || ch);
+    if (!cyrOwn) return w.replace(/[Ѐ-ӿ]/g, ch => C2L[ch] || ch);
+    return w;
+  }
+  // Распознанный текст перед сохранением: один алфавит в слове, ноль и тройка между русскими буквами — «о» и «з» («т0к» → «ток»).
+  function cleanOcr(text) {
+    return String(text || '')
+      .replace(/\p{L}+/gu, unify)
+      .replace(/([А-Яа-яЁё])([03])(?=[А-Яа-яЁё])/g, (m, a, d) => a + (a === a.toUpperCase() ? (d === '0' ? 'О' : 'З') : (d === '0' ? 'о' : 'з')))
+      .replace(/[ \t]+/g, ' ');
+  }
+  const TOK = /°\s?[CСcсFf]?|\p{L}+|\p{N}+/gu;     // «°С» и «°» — отдельное слово «градус»
   function tokenize(text) {
     const out = []; let m; TOK.lastIndex = 0;
     while ((m = TOK.exec(text))) {
       const w = m[0];
-      out.push({ t: w.toLowerCase().replace(/ё/g, 'е'), s: m.index, e: m.index + w.length, up: w.length >= 2 && w === w.toUpperCase() && w !== w.toLowerCase() });
+      if (w[0] === '°') { out.push({ t: 'градус', s: m.index, e: m.index + w.length, up: false }); continue; }
+      const u = unify(w);
+      out.push({ t: u.toLowerCase().replace(/ё/g, 'е'), s: m.index, e: m.index + w.length, up: u.length >= 2 && u === u.toUpperCase() && u !== u.toLowerCase() });
     }
     return out;
   }
   const isNum = t => /^\d+$/.test(t);
+  // минус перед числом: «−50 °С», «(-40)»; «4-20» и «Е-01» — не минус
+  const minusAt = (txt, tk) => { const a = txt[tk.s - 1], b = tk.s > 1 ? txt[tk.s - 2] : ' '; return (a === '−' || a === '-' || a === '–') && !/[\p{L}\p{N}]/u.test(b); };
 
   /* ---------- коды, единицы, раскладка ---------- */
   // буквы, одинаковые на вид: «Е05» кириллицей и «E05» латиницей — один код
@@ -143,29 +179,58 @@
     }
     return p1[b.length];
   }
+  // Буквы, которые распознавание путает между собой (похожи начертанием). В коротких словах прощается только такая замена:
+  // «калнбр» ~ «калибр» (н/и), но «повер» ≠ «потер» (в/т не путаются) — иначе «потеря» находила бы «поверхность».
+  const LOOKALIKE = new Set(W('ин нп ип ий шщ цщ ес ос оа ад лп лм рп ьъ ьы вз зэ тг уч кх жх ыь ъь пл мл сз').flatMap(p => [p, p[1] + p[0]]));
+  function ocrDist(a, b, max, strict) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let p1 = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i]; let low = i;
+      for (let j = 1; j <= b.length; j++) {
+        const x = a[i - 1], y = b[j - 1], sub = x === y ? 0 : !strict || LOOKALIKE.has(x + y) ? 1 : 2;
+        const v = Math.min(p1[j] + 1, cur[j - 1] + 1, p1[j - 1] + sub);
+        cur[j] = v; if (v < low) low = v;
+      }
+      if (low > max) return max + 1;
+      p1 = cur;
+    }
+    return p1[b.length];
+  }
   function lowerBound(list, x) { let lo = 0, hi = list.length; while (lo < hi) { const m = (lo + hi) >> 1; if (list[m] < x) lo = m + 1; else hi = m; } return lo; }
 
   /* ---------- тип вопроса и тип раздела ---------- */
   const INTENTS = [
     ['spec', 'характеристики', 'какой какая какое какие каким каких какую каков какова каково каковы сколько максимальн минимальн допустим номинальн характеристик specification'],
-    ['wiring', 'подключение и монтаж', 'подключ подсоедин присоедин схем клемм распиновк распайк провод кабел заземл монтаж смонтир wiring wire connect terminal ground install mount'],
-    ['setup', 'настройка и калибровка', 'настро настраив калибр откалибр выстав задат задать измен помен перенастр сброс сбрас обнул возврат меню пароль ноль нол нул диапазон шкал демпф корректир подстр zero trim calibr reset restore setup config rerange damping menu password'],
+    ['wiring', 'подключение и монтаж', 'подключ подсоедин присоедин схем клемм распиновк распайк провод кабел заземл монтаж смонтир установ wiring wire connect terminal ground install mount'],
+    ['setup', 'настройка и калибровка', 'настро настраив калибр откалибр выстав задат задать установ измен помен перенастр сброс сбрас обнул возврат меню пароль ноль нол нул диапазон шкал демпф корректир подстр автонастр автокалибр zero trim calibr reset restore setup config rerange damping menu password'],
     ['codes', 'коды ошибок', 'код кода коды ошибк означа значит расшифр error err alarm'],
-    ['fault', 'неисправности', 'не нет почему неисправ поломк отказ авари сбой сбоя обрыв замыкан кз утечк течь перегрев плава скач нестабильн дрейф завис мига пропада врет troubleshoot fault problem unstable stuck'],
-    ['service', 'обслуживание и поверка', 'обслуживан периодичн часто чистк очист продув поверк межповерочн maintenance clean'],
+    ['fault', 'неисправности', 'не нет почему неисправ поломк отказ авари диагност сбой сбоя обрыв замыкан кз утечк течь перегрев плава скач раскач нестабильн дрейф завис мига пропада потер врет завыш заниж зашкал замерз обмерз засор забил налип отрицательн troubleshoot fault problem unstable stuck'],
+    ['service', 'обслуживание и поверка', 'обслуживан периодичн часто чистк чист очист продув поверк межповерочн maintenance clean'],
     ['safety', 'безопасность', 'безопасн опасн safety']
   ].map(([id, name, cues]) => ({ id, name, cues: W(cues) }));
   const SECTIONS = [
     ['spec', /характеристик|технические данные|технических данных|основные параметры|основные данные|specification|technical data/],
-    ['wiring', /подключени|подключать|соединени|монтаж|схема|клемм|электрическ|wiring|connection|installation|mounting|terminal/],
-    ['setup', /настройк|калибровк|корректировк|подстройк|конфигур|меню|программирован|диапазон|демпф|нул[яьюе]|сброс|заводск|возврат|паролем|пароль|поверк|zero|trim|range|calibrat|setup|configur|menu|damping|reset|password/],
+    ['wiring', /подключени|подключать|соединени|монтаж|схема|клемм|электрическ|место установки|wiring|connection|installation|mounting|terminal/],
+    ['setup', /настройк|калибровк|корректировк|подстройк|конфигур|меню|программирован|диапазон|демпф|нул[яьюе]|сброс|заводск|возврат|паролем|пароль|поверк|автонастройк|zero|trim|range|calibrat|setup|configur|menu|damping|reset|password/],
     ['codes', /код[аы]? ошиб|коды|ошибк|сообщени|error|alarm/],
-    ['fault', /неисправн|отказ|ремонт|устранени|troubleshoot|fault|задаваемые вопросы|faq|проблем/],
+    ['fault', /неисправн|отказ|ремонт|устранени|диагностик|troubleshoot|fault|diagnos|задаваемые вопросы|faq|проблем/],
     ['service', /обслуживан|поверк|периодичн|maintenance|cleaning/],
     ['safety', /безопасн|safety|warning|предупрежд/]
   ];
-  const sectionTypes = title => { const t = title.toLowerCase().replace(/ё/g, 'е'); return SECTIONS.filter(([, re]) => re.test(t)).map(([id]) => id); };
+  // заголовок из распознанного текста бывает с ошибкой («Ненсправности», «Примые участки»): слова заголовка сверяются
+  // с ключевыми словами типов с точностью до одной буквы
+  const TYPE_WORDS = [['spec', 'характеристик'], ['wiring', 'подключени монтаж схема клеммы'],
+    ['setup', 'настройк калибровк корректировк диапазон демпфирован пароль'], ['codes', 'ошибок ошибки сообщени'],
+    ['fault', 'неисправн устранени диагностик ремонт'], ['service', 'обслуживан поверк периодичност'], ['safety', 'безопасност']].map(([id, w]) => [id, W(w)]);
+  function sectionTypes(title, ocr) {
+    const t = title.toLowerCase().replace(/ё/g, 'е'), out = SECTIONS.filter(([, re]) => re.test(t)).map(([id]) => id);
+    if (ocr) for (const w of t.match(/[а-я]{6,}/g) || []) for (const [id, keys] of TYPE_WORDS)
+      if (!out.includes(id) && keys.some(k => w.length >= k.length - 1 && dist(k, w.slice(0, k.length), 1) <= 1)) out.push(id);
+    return out;
+  }
   const CODE = /(^|[^\p{L}\d])\p{L}{1,4}[-\s]?\d{1,3}(?![\p{L}\d])/u;
+  const MILLIAMP = /(\d+(?:[.,]\d+)?)\s*(?:ма|мa|mа|ma)(?![\p{L}])/giu;
   function detectIntents(toks, q, caps) {
     const found = new Set(), content = toks.filter(x => !STOP.has(x.t) && !EN_STOP.has(x.t));
     for (const tk of toks) {
@@ -174,24 +239,41 @@
       for (const it of INTENTS) if (it.cues.some(c => (stop ? t === c : t.startsWith(c)))) found.add(it.id);
     }
     if (CODE.test(q) && content.length <= 2) found.add('codes');                // вопрос — один код: «Е05», «E-07»
+    // ток вне рабочих 3,8–20,5 мА — это сигнал аварии или обрыва: ищем неисправности и коды
+    for (const m of q.matchAll(MILLIAMP)) { const v = parseFloat(m[1].replace(',', '.')); if (v < 3.8 || v > 20.5) { found.add('fault'); found.add('codes'); } }
     return INTENTS.filter(it => found.has(it.id)).map(it => ({ id: it.id, name: it.name }));
   }
 
   /* ---------- документ → фрагменты ---------- */
   const HEAD = /^(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+([A-ZА-ЯЁ][^.!?:;,]{1,70})$/u;
   const MDHEAD = /^#{1,6}\s+(.{2,120})$/u;              // «## Заголовок»: так помечены строки крупным шрифтом из PDF и заголовки в TXT/MD
-  const SUB = /^[【\[]\s*([^】\]]*[А-Яа-яЁё][^】\]]*)[】\]]/u;
+  // распознанный текст: номер раздела без пробела («2.2Монтаж»), скобки подзаголовка читаются как «[Зарядка)»
+  const HEAD_OCR = /^(\d{1,2}(?:\.\d{1,2}){0,3})\.?([A-ZА-ЯЁ][a-zа-яёА-ЯЁ]{2,}[^.!?:;,]{0,68})$/u;
+  const SUB = /^[【\[]\s*([^】\])]*[А-Яа-яЁё][^】\])]*)[】\])]/u;
+  const SUB_OCR = /^[【\[{]\s*([А-ЯЁA-Z][^】\]})]{2,60}?)\s*[】\]})]?$/u;     // «{Клапан не перемещается]», «[Автоколебания» без скобки
   const MAX_CHUNK = 1400, PART = 900;
 
-  function cleanPages(pages) {
-    const pl = pages.map(p => String(p || '').split(/\r?\n/).map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean));
-    const key = l => l.replace(/\d+/g, '#'), cnt = new Map();
+  // страницы → строки {l, o}: o — строка из распознанного текста (doc.ocr), а не из текста страницы
+  const linesOf = s => String(s || '').split(/\r?\n/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  function cleanLines(pl) {
+    const key = x => x.l.replace(/\d+/g, '#'), cnt = new Map();
     if (pl.length >= 3) for (const ls of pl) for (const k of new Set(ls.map(key))) cnt.set(k, (cnt.get(k) || 0) + 1);
     const thr = Math.max(3, Math.ceil(pl.length * 0.5));
-    return pl.map(ls => ls.filter(l =>
-      !/^[\d\s\-–—/]{1,9}$/.test(l) &&                                         // номер страницы
-      !/(\.\s?){5,}|…{2,}|_{5,}/.test(l) &&                                      // строка оглавления
-      !(pl.length >= 3 && l.length < 120 && (cnt.get(key(l)) || 0) >= thr)));    // колонтитул
+    return pl.map(ls => ls.filter(x =>
+      !/^[\d\s\-–—/]{1,9}$/.test(x.l) &&                                         // номер страницы
+      !/(\.\s?){5,}|…{2,}|_{5,}/.test(x.l) &&                                    // строка оглавления
+      !(pl.length >= 3 && x.l.length < 120 && (cnt.get(key(x)) || 0) >= thr)));   // колонтитул
+  }
+  // Текст картинки встаёт на своё место среди строк страницы (doc.ocrAt — сколько строк страницы выше картинки), иначе в конец.
+  // o: 1 — распознанная страница (скан, фото): заголовки ищутся; 2 — подписи на картинке: это не заголовки разделов.
+  function docLines(doc) {
+    const pages = doc.pages || [], ocr = doc.ocr || [], n = Math.max(pages.length, ocr.length), out = [], plan = doc.ocrPlan || [], at = doc.ocrAt || [];
+    for (let i = 0; i < n; i++) {
+      const raw = String(pages[i] || '').split(/\r?\n/), k = Number.isInteger(at[i]) ? Math.max(0, Math.min(at[i], raw.length)) : raw.length;
+      const fig = plan.some(j => j.p === i && j.kind === 'figure') ? 2 : 1;
+      out.push(linesOf(raw.slice(0, k).join('\n')).map(l => ({ l, o: 0 })).concat(linesOf(ocr[i]).map(l => ({ l, o: fig })), linesOf(raw.slice(k).join('\n')).map(l => ({ l, o: 0 }))));
+    }
+    return cleanLines(out);
   }
   function joinLines(ls) {
     let out = '';
@@ -203,40 +285,45 @@
     return out;
   }
   function chunkDocument(doc) {
-    const pages = cleanPages(doc.pages || []);
-    const parts = []; let cur = null, heads = 0;
+    const pages = docLines(doc);
+    const parts = [], nums = new Map(); let cur = null, heads = 0;
     // раздел, под которым до следующей страницы нет текста (только рисунки или схемы), остаётся отдельным фрагментом без текста
-    const open = (title, sub, p) => {
+    const open = (title, sub, p, parent) => {
       if (cur && cur.lines.length) parts.push(cur);
       else if (cur && cur.title && cur.p && p > cur.p) parts.push({ ...cur, last: p - 1 });
-      cur = { title, sub, lines: [], p };
+      cur = { title, sub, lines: [], p, parent: parent || '' };
     };
     pages.forEach((ls, i) => {
-      for (const l of ls) {
-        const md = MDHEAD.exec(l), line = md ? md[1].trim() : l;
-        const h = HEAD.exec(line);
+      for (const x of ls) {
+        const l = x.l, md = x.o === 2 ? null : MDHEAD.exec(l), line = md ? md[1].trim() : l;
+        const h = x.o === 2 ? null : HEAD.exec(line) || (x.o ? HEAD_OCR.exec(line) : null);
         if (h || md) {
           const t = h ? h[1] + ' ' + h[2].trim() : line;
           if (md && !h && cur && cur.md === 1 && !cur.lines.length) { cur.title += ' ' + t; cur.md = 2; heads++; continue; }   // заголовок в две строки
-          if (!(md && !h && cur && cur.md === 2 && !cur.lines.length)) { open(t, '', i + 1); cur.md = h ? 0 : 1; heads++; continue; }
+          if (!(md && !h && cur && cur.md === 2 && !cur.lines.length)) {
+            // подраздел «3.1 …» помнит свой раздел «3 Настройка»
+            let parent = '';
+            if (h) { const n = h[1]; nums.set(n, t); if (n.includes('.')) parent = nums.get(n.slice(0, n.lastIndexOf('.'))) || ''; }
+            open(t, '', i + 1, parent); cur.md = h ? 0 : 1; heads++; continue;
+          }
           // третья крупная строка подряд — уже не заголовок, а текст
         }
-        const s = SUB.exec(l);
-        if (s) { if (!cur) open('', s[1].trim(), i + 1); else if (cur.lines.length) open(cur.title, s[1].trim(), i + 1); else cur.sub = s[1].trim(); }   // 【Не включается】 сразу под заголовком
+        const s = x.o === 2 ? null : SUB.exec(l) || (x.o ? SUB_OCR.exec(l) : null);
+        if (s) { if (!cur) open('', s[1].trim(), i + 1); else if (cur.lines.length) open(cur.title, s[1].trim(), i + 1, cur.parent); else cur.sub = s[1].trim(); }   // 【Не включается】 сразу под заголовком
         if (!cur) open('', '', i + 1);
-        cur.lines.push({ p: i + 1, l: line });
+        cur.lines.push({ p: i + 1, l: line, o: x.o });
       }
     });
     if (cur && cur.lines.length) parts.push(cur);
     else if (cur && cur.title && cur.p) parts.push({ ...cur, last: pages.length });
     const src = heads || pages.length < 2 ? parts
-      : pages.map((ls, i) => ({ title: 'Страница ' + (i + 1), sub: '', lines: ls.map(l => ({ p: i + 1, l })) })).filter(c => c.lines.length);
+      : pages.map((ls, i) => ({ title: 'Страница ' + (i + 1), sub: '', parent: '', lines: ls.map(x => ({ p: i + 1, l: x.l, o: x.o })) })).filter(c => c.lines.length);
     const res = [];
     for (const c of src) {
-      if (!c.lines.length) { const pg = []; for (let q = c.p; q <= Math.max(c.p, c.last); q++) pg.push(q); res.push({ title: c.title, sub: c.sub, pages: pg, text: '' }); continue; }
+      if (!c.lines.length) { const pg = []; for (let q = c.p; q <= Math.max(c.p, c.last); q++) pg.push(q); res.push({ title: c.title, sub: c.sub, parent: c.parent || '', pages: pg, text: '', ocr: false }); continue; }
       const total = c.lines.reduce((a, x) => a + x.l.length + 1, 0);
       let buf = [], size = 0;
-      const push = () => { if (buf.length) res.push({ title: c.title, sub: c.sub, pages: [...new Set(buf.map(x => x.p))], text: joinLines(buf.map(x => x.l)) }); buf = []; size = 0; };
+      const push = () => { if (buf.length) res.push({ title: c.title, sub: c.sub, parent: c.parent || '', pages: [...new Set(buf.map(x => x.p))], text: joinLines(buf.map(x => x.l)), ocr: buf.some(x => x.o) }); buf = []; size = 0; };
       for (const x of c.lines) { buf.push(x); size += x.l.length + 1; if (total > MAX_CHUNK && size >= PART) push(); }
       push();
     }
@@ -244,10 +331,10 @@
   }
 
   // начало первой страницы до первого заголовка, без оглавления и номеров: обычно там производитель и модель
-  function headOf(pages) {
-    const out = [];
-    for (const l of cleanPages([(pages || [])[0] || ''])[0]) {
-      const md = MDHEAD.exec(l), line = md ? md[1] : l;
+  function headOf(doc) {
+    const out = [], first = (doc.pages && doc.pages[0]) || (doc.ocr && doc.ocr[0]) || '';
+    for (const x of cleanLines([linesOf(first).map(l => ({ l }))])[0]) {
+      const md = MDHEAD.exec(x.l), line = md ? md[1] : x.l;
       if (HEAD.test(line) || (md && out.length)) break;
       out.push(line);
       if (out.join(' ').length >= 160) break;
@@ -256,7 +343,7 @@
   }
 
   /* ---------- словарь синонимов по умолчанию ---------- */
-  const SYNONYMS_VERSION = 3;
+  const SYNONYMS_VERSION = 4;
   const DEFAULT_SYNONYMS = [
     'напряжение = вольтаж = вольт = V',
     'сопротивление = ом = ohm',
@@ -347,7 +434,39 @@
     'аккумулятор = батарея = АКБ = battery',
     'коммуникатор = communicator',
     'HART = харт',
-    'Modbus = модбас'
+    'Modbus = модбас',
+    '# Ситуации на объекте (версия 4)',
+    'резервуар = емкость = бак = танк = tank = vessel',
+    'двигается = движется = перемещается = перемещение = движение = moves',
+    'ложное эхо = ложные эхо = карта помех = false echo',
+    'мертвая зона = ближняя зона = dead zone',
+    'остановлен = остановленный = остановка = остановился = stopped',
+    'засор = засорение = засорилась = забилась = забита = закупорка = clogged',
+    'замерз = замерзла = перемерзла = обмерзла = ледяная пробка = frozen',
+    'обратная связь = feedback',
+    'автонастройка = автокалибровка = автоматическая калибровка = autotune',
+    'автоколебания = раскачивается = раскачка = колебания клапана = hunting',
+    'позиционер = positioner',
+    'воздух КИП = сжатый воздух = instrument air',
+    'изоляция = мегаомметр = мегер = insulation',
+    'NAMUR = намур = NE 43',
+    'НСХ = градуировка',
+    'холодный спай = свободные концы = cold junction = CJC',
+    'компенсационный провод = термокомпенсационный провод = удлинительный провод = extension wire',
+    'искрозащита = искробезопасный = искробезопасная цепь = барьер = intrinsic safety',
+    'взрывозащита = взрывозащищенный = explosion proof',
+    'ПГС = поверочная газовая смесь = span gas',
+    'газоанализатор = сигнализатор загазованности = gas detector',
+    'отсечка = cutoff',
+    'реверс = обратный поток = reverse flow',
+    'прямой участок = прямые участки = straight run',
+    'пустая труба = незаполненная труба = empty pipe',
+    'расходомер = flowmeter = flow meter',
+    'уровнемер = level meter',
+    'термосопротивление = ТСП = ТСМ',
+    'градус = цельсий = celsius = °C',
+    'зашкаливает = зашкал = выше верхнего предела = overrange',
+    'резистор = нагрузочное сопротивление = resistor'
   ].join('\n');
 
   const NO_TEXT = '<i>Текста нет: на странице рисунки или схемы — откройте страницу.</i>';
@@ -383,41 +502,57 @@
       this.chunks = [];
       for (const d of this.docs.values()) {
         // «подпись» документа: имя + начало первой страницы (там обычно производитель и модель) — ищется во всех его фрагментах
-        const label = d.name + (d.kind === 'pdf' ? ' ' + headOf(d.pages) : '');
+        const label = d.name + (d.kind === 'pdf' || d.kind === 'image' ? ' ' + headOf(d) : '');
         for (const c of chunkDocument(d)) {
-          c.docId = d.id; c.docName = d.name; c.label = label; c.kind = d.kind; c.types = sectionTypes([c.title, c.sub].join(' '));
+          c.docId = d.id; c.docName = d.name; c.label = label; c.kind = d.kind;
+          c.types = sectionTypes([c.parent, c.title, c.sub].join(' '), c.ocr);
           if (d.kind === 'note') c.types.push('fault');                 // заметка с объекта — обычно про неисправность и её устранение
           this.chunks.push(c);
         }
       }
-      const post = new Map(), sum = [0, 0], freq = new Map();
+      const post = new Map(), sum = [0, 0], freq = new Map(), ocrFreq = new Map();
       this.lens = [[], []];
       this.chunks.forEach((c, ci) => {
         c.toks = [];
-        [[c.label, c.title, c.sub, c.text ? '' : 'рисунок схема'].join(' '), c.text].forEach((txt, f) => {
+        // поле 0 — подпись документа, затем раздел и подраздел (по ним «совпало в заголовке»); у заметки заголовок — её название
+        c.labelLen = c.kind === 'note' ? 0 : tokenize(c.label).length;
+        [[c.label, c.parent, c.title, c.sub, c.text ? '' : 'рисунок схема'].join(' '), c.text].forEach((txt, f) => {
           const toks = tokenize(txt); c.toks[f] = toks; this.lens[f][ci] = toks.length; sum[f] += toks.length;
           toks.forEach((tk, pos) => {
-            const terms = [tk.t], st = stem(tk.t);
-            if (st !== tk.t) terms.push(st);
-            if (/^0\d/.test(tk.t)) {                                    // 05 = 5, но дробная часть «0,05» не трогается
-              const prev = toks[pos - 1];
-              if (!(prev && isNum(prev.t) && /^[.,]$/.test(txt.slice(prev.e, tk.s)))) terms.push(tk.t.replace(/^0+(?=\d)/, ''));
+            const terms = [tk.t], st = stem(tk.t), at = [];
+            if (st !== tk.t && !STOP.has(tk.t)) terms.push(st);   // у служебных слов основа не нужна: «проводят» не должно находиться по «провод»
+            if (isNum(tk.t)) {
+              const prev = toks[pos - 1], frac = prev && isNum(prev.t) && /^[.,]$/.test(txt.slice(prev.e, tk.s));
+              if (/^0\d/.test(tk.t) && !frac) terms.push(tk.t.replace(/^0+(?=\d)/, ''));          // 05 = 5, но дробная часть «0,05» не трогается
+              if (frac) { terms.push(prev.t + '.' + tk.t); at.push([prev.t + '.' + tk.t, pos - 1]); }   // «3,6» = «3.6»
+              if (minusAt(txt, tk)) terms.push('минус');
             }
-            if (f === 1 && tk.t.length >= 4 && /^\p{L}+$/u.test(tk.t)) freq.set(tk.t, (freq.get(tk.t) || 0) + 1);
+            if (f === 1 && tk.t.length >= 4 && /^\p{L}+$/u.test(tk.t)) { const F = c.ocr ? ocrFreq : freq; F.set(tk.t, (F.get(tk.t) || 0) + 1); }
             for (const term of terms) { let a = post.get(term); if (!a) post.set(term, (a = [])); a.push(ci, f, pos); }
+            for (const [term, p] of at) post.get(term).push(ci, f, p);
           });
         });
       });
       this.avg = sum.map(s => s / Math.max(1, this.chunks.length));
-      this.post = post; this.terms = [...post.keys()].sort(); this.freq = freq; this.words = [...freq.keys()].sort(); this.dirty = false;
+      // слова, которые встречаются только в распознанном тексте: среди них ищутся похожие на слова вопроса
+      // слово, чья семья встречается в распознанном тексте трижды и чаще («входной», «входного», «входные»), — настоящее слово,
+      // а не ошибка распознавания: похожим на слово вопроса («выходной») оно не считается
+      const fam = new Map(); for (const [w, n] of ocrFreq) { const f = family(w); fam.set(f, (fam.get(f) || 0) + n); }
+      this.ocrFreq = ocrFreq;
+      this.ocrWords = [...ocrFreq.keys()].filter(w => !freq.has(w) && (fam.get(family(w)) || 0) < 3 && !this.synKeys.has(family(w))).sort();
+      // для исправления опечаток в вопросе годятся и слова распознанного текста, встреченные не меньше двух раз (ошибки распознавания
+      // редко повторяются одинаково) — иначе в библиотеке из одних сканов опечатки не исправлялись бы
+      for (const [w, n] of ocrFreq) if (n >= 2 && !freq.has(w)) freq.set(w, n);
+      this.post = post; this.terms = [...post.keys()].sort(); this.freq = freq; this.words = [...freq.keys()].sort();
+      this.dirty = false;
     }
     stats() { if (this.dirty) this.build(); return { docs: this.docs.size, chunks: this.chunks.length, terms: this.terms.length }; }
     chunksOf(id) { if (this.dirty) this.build(); return this.chunks.filter(c => c.docId === id).length; }
     lookup(alt) {
       const res = new Map();
       const add = a => { for (let i = 0; i < a.length; i += 3) { let e = res.get(a[i]); if (!e) res.set(a[i], (e = [new Set(), new Set()])); e[a[i + 1]].add(a[i + 2]); } };
-      if (alt.length <= 2 || isNum(alt)) { const a = this.post.get(alt); if (a) add(a); return res; }   // короткие слова и числа — только целиком
-      for (let i = lowerBound(this.terms, alt); i < this.terms.length && this.terms[i].startsWith(alt); i++) add(this.post.get(this.terms[i]));
+      if (alt.length <= 2 || isNum(alt) || /^\d+\.\d+$/.test(alt)) { const a = this.post.get(alt); if (a) add(a); return res; }   // короткие слова и числа — только целиком
+      for (let i = lowerBound(this.terms, alt); i < this.terms.length && this.terms[i].startsWith(alt); i++) if (this.terms[i] === alt || !STOP.has(this.terms[i])) add(this.post.get(this.terms[i]));
       return res;
     }
     has(alt) {
@@ -452,6 +587,20 @@
       }
       return best;
     }
+    ocrNear(key, alts) {
+      // слова распознанного текста, похожие на основу запроса: ошибка распознавания в одной букве (в длинных словах — в двух),
+      // в любом месте слова: «сопротивл» ~ «сопротнвление», «калибр» ~ «калнбровка». Распознавание путает буквы, а не переставляет
+      // их, поэтому перестановка не считается («потер» ≠ «потре…»); пропуск буквы — только в длинных словах,
+      // в коротких (до 7 букв) — только замена похожей по начертанию буквой.
+      const max = key.length >= 8 ? 2 : 1, out = [], lens = key.length >= 8 ? [key.length - 1, key.length, key.length + 1] : [key.length, key.length + 1];
+      for (const w of this.ocrWords) {
+        if (w.length < key.length - max || alts.some(a => w.startsWith(a))) continue;
+        let best = max + 1;
+        for (const L of lens) if (L >= 4 && L <= w.length) best = Math.min(best, ocrDist(key, w.slice(0, L), max, key.length < 8));
+        if (best <= max) { out.push(w); if (out.length >= 12) break; }
+      }
+      return out;
+    }
     groups(q, info = { fixes: [], intents: [] }) {
       if (this.dirty) this.build();
       q = this.fixLayout(String(q || ''), info.fixes);
@@ -476,7 +625,10 @@
           gs.push({ word: t, alts: UNITS.get(t).slice(), unit: t.length === 1 ? 'strict' : 'any' }); return;
         }
         if (isNum(t)) {
-          const alts = [t], frac = prev && isNum(prev.t) && /^[.,]$/.test(q.slice(prev.e, tk.s));
+          const frac = prev && isNum(prev.t) && /^[.,]$/.test(q.slice(prev.e, tk.s)), last = gs[gs.length - 1];
+          if (frac && last && last.num && last.word === prev.t) { last.word = prev.t + ',' + t; last.alts = [prev.t + '.' + t]; return; }   // «3,6» — одно число
+          if (minusAt(q, tk)) gs.push({ word: 'минус', alts: ['минус'] });
+          const alts = [t];
           if (!frac && /^0\d/.test(t)) alts.push(t.replace(/^0+(?=\d)/, ''));
           gs.push({ word: t, alts, num: true }); return;
         }
@@ -495,7 +647,11 @@
       // 4) синонимы
       for (const g of gs) if (g.key) for (const set of this.syn) if (set.singles.includes(g.key)) for (const a of set.keys) if (!g.alts.includes(a)) g.alts.push(a);
       for (const g of gs) if (g.stopKey) g.alts = g.alts.filter(a => a !== g.key);
-      // 5) вопрос про неисправность поднимает разделы о неисправностях
+      // 5) распознанный текст: похожие слова с ошибками распознавания
+      if (this.ocrWords.length) for (const g of gs) if (g.key && !g.stopKey && g.key.length >= 5 && /^\p{L}+$/u.test(g.key)) {
+        const near = this.ocrNear(g.key, g.alts); if (near.length) g.fz = near;
+      }
+      // 6) вопрос про неисправность поднимает разделы о неисправностях
       if (raw.some(t => FAULT.has(t))) gs.push({ word: 'неисправность', alts: FAULT_ALTS.slice(), pseudo: true });
       const seen = new Set();
       return gs.filter(g => { if (!g.alts.length) return false; const k = g.alts.slice().sort().join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
@@ -506,56 +662,79 @@
       const info = { fixes: [], intents: [] };
       const gs = this.groups(q, info), N = this.chunks.length, k1 = 1.2, b = 0.75, WF = [2, 1];
       const want = new Set(info.intents.map(x => x.id)), how = /(^|[^\p{L}])(как|how)(?![\p{L}])/iu.test(q);
-      const cover = new Map(), words = new Map(), main = new Map(), score = new Map(), near = new Map(), hits = [];
-      for (const g of gs) {
-        const m = new Map();
-        for (const a of g.alts) {
-          const own = !g.own || g.own.has(a);
+      // понятия: группы с общими вариантами («ток» и «мА», «напряжение» и «В») — одно понятие, совпадение считается один раз
+      // («сброс нуля» — два понятия: у «сброса» и «нуля» общий синоним «обнулить», но ни одно слово не синоним другого)
+      const par = gs.map((_, i) => i), root = i => (par[i] === i ? i : (par[i] = root(par[i])));
+      const own = g => g.own || new Set(g.alts), same = (a, b) => [...own(a)].some(x => b.alts.includes(x));
+      for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length; j++)
+        if (!gs[i].pseudo && !gs[j].pseudo && (same(gs[i], gs[j]) || same(gs[j], gs[i]))) par[root(j)] = root(i);
+      const concepts = new Map();   // корень → { weak, pseudo }
+      gs.forEach((g, i) => { const r = root(i), c = concepts.get(r); if (!c) concepts.set(r, { weak: !!g.weak, pseudo: !!g.pseudo }); else c.weak = c.weak && !!g.weak; });
+      const hit = new Map(), score = new Map(), near = new Map(), hits = [];
+      gs.forEach((g, gi) => {
+        const m = new Map();   // фрагмент → [все 0, все 1, своё 0, своё 1, похожее 0, похожее 1]
+        const put = (a, kind) => {
           for (const [ci, e] of this.lookup(a)) {
-            let x = m.get(ci); if (!x) m.set(ci, (x = [new Set(), new Set(), new Set(), new Set()]));   // поля 0–1: все совпадения, 2–3: по своему слову
-            for (let f = 0; f < 2; f++) e[f].forEach(p => { x[f].add(p); if (own) x[f + 2].add(p); });
+            let x = m.get(ci); if (!x) m.set(ci, (x = [new Set(), new Set(), new Set(), new Set(), new Set(), new Set()]));
+            for (let f = 0; f < 2; f++) e[f].forEach(p => { if (kind === 'fz') x[f + 4].add(p); else { x[f].add(p); if (kind === 'own') x[f + 2].add(p); } });
           }
-        }
+        };
+        for (const a of g.alts) put(a, !g.own || g.own.has(a) ? 'own' : 'syn');
+        if (g.fz) for (const a of g.fz) put(a, 'fz');
         if (g.unit === 'strict') for (const [ci, x] of m) {          // «В», «А», «с» засчитываются только сразу после числа
           const tk = this.chunks[ci].toks;
           for (let f = 0; f < 2; f++) for (const p of [...x[f]]) if (!(p > 0 && isNum(tk[f][p - 1].t))) { x[f].delete(p); x[f + 2].delete(p); }
           if (!x[0].size && !x[1].size) m.delete(ci);
         }
         hits.push(m);
-        if (!m.size) continue;
-        const idf = Math.log(1 + (N - m.size + 0.5) / (m.size + 0.5));
+        if (!m.size) return;
+        const idf = Math.log(1 + (N - m.size + 0.5) / (m.size + 0.5)), r = root(gi), rare = !!g.num && m.size <= Math.max(3, N * 0.02);
         for (const [ci, x] of m) {
-          cover.set(ci, (cover.get(ci) || 0) + (g.pseudo ? 0.5 : 1));   // признак неисправности весит полслова
-          if (!g.pseudo) words.set(ci, (words.get(ci) || 0) + 1);
-          if (!g.pseudo && !g.weak) main.set(ci, (main.get(ci) || 0) + 1);
+          const c = this.chunks[ci], exact = x[0].size + x[1].size > 0;
+          const inTitle = [...x[0], ...x[4]].some(p => p >= c.labelLen) || (c.kind === 'note' && x[0].size + x[4].size > 0);
+          // только похожее слово распознанного текста — 0,6; редкое число вопроса («22 мА», «109 Ом», «PT-101») — 1,5:
+          // кто назвал число, ищет именно его, а частые числа («4-20», «24 В») так не выделяются
+          const w = (exact ? 1 : 0.6) * (rare ? 1.5 : 1);
+          let h = hit.get(ci); if (!h) hit.set(ci, (h = new Map()));
+          const o = h.get(r); if (!o || w > o.w) h.set(r, { w, title: inTitle || (o && o.title) }); else if (inTitle) o.title = true;
           let s = 0;
           for (let f = 0; f < 2; f++) {
-            const tf = x[f + 2].size + 0.7 * (x[f].size - x[f + 2].size);   // совпадение по синониму — 0,7 от своего слова
+            const fz = [...x[f + 4]].filter(p => !x[f].has(p)).length;
+            const tf = x[f + 2].size + 0.7 * (x[f].size - x[f + 2].size) + 0.6 * fz;   // по синониму — 0,7 от своего слова
             if (tf) s += WF[f] * idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * this.lens[f][ci] / (this.avg[f] || 1)));
           }
           score.set(ci, (score.get(ci) || 0) + s);
         }
-      }
+      });
+      const posOf = x => [new Set([...x[0], ...x[4]]), new Set([...x[1], ...x[5]])];
       for (let i = 0; i + 1 < hits.length; i++) for (const [ci, a] of hits[i]) {
-        const c = hits[i + 1].get(ci);
-        if (c && (close(a[0], c[0], 3) || close(a[1], c[1], 3))) near.set(ci, (near.get(ci) || 0) + 1);
+        const c = hits[i + 1].get(ci); if (!c) continue;
+        const A = posOf(a), C = posOf(c);
+        if (close(A[0], C[0], 3) || close(A[1], C[1], 3)) near.set(ci, (near.get(ci) || 0) + 1);
       }
+      const sumOf = (ci, pick) => { let s = 0; for (const [r, o] of hit.get(ci) || []) { const k = concepts.get(r); s += pick(k, o); } return s; };
+      const main = ci => sumOf(ci, (k, o) => (k.pseudo || k.weak ? 0 : o.w));           // предметные понятия вопроса
+      const cover = ci => sumOf(ci, (k, o) => (k.pseudo ? 0.5 * o.w : o.w));             // все, признак неисправности — полслова
+      const words = ci => sumOf(ci, k => (k.pseudo ? 0 : 1));
+      const inTitle = ci => sumOf(ci, (k, o) => (!k.pseudo && o.title ? 1 : 0));
       // раздел подходит к типу вопроса; вопрос без явного типа и без «как» («напряжение питания», «масса») — скорее про характеристики
       const fit = ci => { const t = this.chunks[ci].types; return want.size ? (t.some(x => want.has(x)) ? 2 : 0) : (!how && t.includes('spec') ? 1 : 0); };
       const note = ci => (this.chunks[ci].kind === 'note' ? 1 : 0);   // своя запись с объекта выше документа при равном совпадении
-      const ranked = [...cover.keys()].sort((x, y) => (main.get(y) || 0) - (main.get(x) || 0) || fit(y) - fit(x) || note(y) - note(x) ||
-        cover.get(y) - cover.get(x) || (near.get(y) || 0) - (near.get(x) || 0) || score.get(y) - score.get(x));
-      const results = ranked.slice(0, limit).map(ci => {
-        const marks = new Set(); hits.forEach(m => { const x = m.get(ci); if (x) x[1].forEach(p => marks.add(p)); });
-        return { chunk: this.chunks[ci], cover: words.get(ci) || 0, of: gs.filter(g => !g.pseudo).length, fit: fit(ci), near: near.get(ci) || 0, score: score.get(ci), marks, snippet: this.snippet(this.chunks[ci], marks, hits, ci) };
+      const K = [...hit.keys()].map(ci => ({ ci, main: main(ci), fit: fit(ci), title: inTitle(ci), note: note(ci), cover: cover(ci), near: near.get(ci) || 0, score: score.get(ci) }));
+      K.sort((x, y) => y.main - x.main || y.fit - x.fit || y.title - x.title || y.note - x.note || y.cover - x.cover || y.near - x.near || y.score - x.score);
+      const of = [...concepts.values()].filter(k => !k.pseudo).length;
+      const results = K.slice(0, limit).map(k => {
+        const ci = k.ci, marks = new Set(); hits.forEach(m => { const x = m.get(ci); if (x) { x[1].forEach(p => marks.add(p)); x[5].forEach(p => marks.add(p)); } });
+        return { chunk: this.chunks[ci], cover: words(ci), of, fit: k.fit, title: k.title, near: k.near, score: k.score, marks, snippet: this.snippet(this.chunks[ci], marks, hits, ci) };
       });
-      return { groups: gs, intents: info.intents, fixes: info.fixes, total: ranked.length, results, ms: Date.now() - t0 };
+      return { groups: gs, intents: info.intents, fixes: info.fixes, total: K.length, results, ms: Date.now() - t0 };
     }
     snippet(c, marks, hits, ci, width = 30) {
       const toks = c.toks[1];
       if (!toks.length) return c.text ? esc(c.text.slice(0, 200)) : NO_TEXT;
+      // окно, где видно больше разных слов вопроса
       const gAt = new Map();
-      hits.forEach((m, gi) => { const x = m.get(ci); if (x) x[1].forEach(p => { if (!gAt.has(p)) gAt.set(p, new Set()); gAt.get(p).add(gi); }); });
+      hits.forEach((m, gi) => { const x = m.get(ci); if (x) for (const p of [...x[1], ...x[5]]) { if (!gAt.has(p)) gAt.set(p, new Set()); gAt.get(p).add(gi); } });
       const pos = [...gAt.keys()].sort((a, b) => a - b);
       let best = 0, bestSc = -1;
       for (const p0 of pos.length ? pos : [0]) {
@@ -574,5 +753,5 @@
     }
   }
 
-  return { stem, family, tokenize, chunkDocument, Engine, DEFAULT_SYNONYMS, SYNONYMS_VERSION, esc };
+  return { stem, family, tokenize, unify, cleanOcr, chunkDocument, Engine, DEFAULT_SYNONYMS, SYNONYMS_VERSION, esc };
 });

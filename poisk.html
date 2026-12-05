@@ -15,7 +15,7 @@
 <style>
 /* VOICE: рабочий инструмент наладчика — коротко, по делу, без украшений.
    IDEA: строка поиска справочника как пульт: вопрос своими словами → фрагмент документа со страницей.
-   PICTURE: сам поиск и выдача — главное на экране; страница PDF открывается поверх с подсветкой.
+   PICTURE: сам поиск и выдача — главное на экране; страница PDF или фото открывается поверх, найденное подсвечено.
    COLOUR and TYPE: тёмно-синяя тема Tag list (#07101b, карточки #111a27, акцент #67a8ff); IBM Plex Sans, страницы и цифры — Plex Mono.
    LAYOUT: одна колонка до 760px, строка поиска сверху, библиотека/заметка/синонимы раскрываются под ней. */
 :root,:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark;--bg:#07101b;--card:#111a27;--line:#26394f;--btn:#172435;--acc:#67a8ff;--acc2:#a9ccff;--soft:#172d48;--ink:#edf4ff;--dim:#aab8cc;--amber:#f0a24a;--green:#72dca0;--err:#ff867c}
@@ -25,6 +25,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex San
 body.lock{overflow:hidden}
 .wrap{max-width:760px;margin:0 auto;padding:22px max(4vw,16px) 48px}
 button,.btn{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--btn);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+button:disabled{opacity:.45;cursor:default}
 button:focus-visible,.btn:focus-within,input:focus-visible,textarea:focus-visible,.res:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .mono{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -42,7 +43,7 @@ header p{margin:0;color:var(--dim);font-size:15px;max-width:60ch}
 <header>
   <a class="back" href="./">← Каталог</a>
   <h1>Поиск по библиотеке</h1>
-  <p>Прототип офлайн-поиска ТОиР-справочника. Файлы читаются и ищутся на этом устройстве, на сервер ничего не уходит.</p>
+  <p>Прототип офлайн-поиска ТОиР-справочника. Файлы читаются, распознаются и ищутся на этом устройстве, на сервер ничего не уходит.</p>
   <div class="stat mono" id="stat">библиотека пуста</div>
 </header>
 
@@ -60,7 +61,7 @@ header p{margin:0;color:var(--dim);font-size:15px;max-width:60ch}
 .ex button{min-height:36px;font-size:14px;color:var(--acc2);background:transparent}
 </style>
 <form id="searchForm" role="search" autocomplete="off">
-  <input id="q" type="search" enterkeyhint="search" placeholder="Спросите своими словами: как выставить ноль, ошибка Е05…" aria-label="Вопрос">
+  <input id="q" type="search" enterkeyhint="search" placeholder="Спросите своими словами: нет сигнала 4-20, ошибка Е05…" aria-label="Вопрос">
   <button id="go" type="submit">Найти</button>
 </form>
 <div id="understood" aria-live="polite"></div>
@@ -72,6 +73,11 @@ header p{margin:0;color:var(--dim);font-size:15px;max-width:60ch}
 .tools [aria-expanded=true]{border-color:var(--acc);color:var(--acc2)}
 .status{font-size:14px;color:var(--dim);min-height:22px;margin:6px 0}
 .status.warn{color:var(--amber)}.status.err{color:var(--err)}.status.ok{color:var(--green)}
+.ocrbar{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 14px;margin:6px 0}
+.ocrbar span{flex:1;font-size:14px;color:var(--acc2)}
+.ocrbar .bar{height:4px;border-radius:2px;background:var(--soft);margin-top:6px;overflow:hidden}
+.ocrbar .bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
+.ocrbar button{min-height:40px}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:8px 0 14px}
 .panel h2{font-size:17px;margin:0 0 10px;font-weight:600}
 .panel p.hint{margin:0 0 10px;color:var(--dim);font-size:14px}
@@ -80,6 +86,8 @@ header p{margin:0;color:var(--dim);font-size:15px;max-width:60ch}
 #libList li:first-child{border-top:0}
 #libList b{display:block;font-weight:500;overflow-wrap:anywhere}
 #libList span{font-size:13px;color:var(--dim)}
+#libList span.wait{color:var(--amber)}
+#libList .acts{display:flex;gap:6px;flex:none}
 .del.arm{border-color:var(--err);color:var(--err)}
 .panel input,.panel textarea{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px}
 .panel textarea{min-height:150px;resize:vertical}
@@ -87,14 +95,19 @@ header p{margin:0;color:var(--dim);font-size:15px;max-width:60ch}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 .primary{background:var(--acc);color:#07101b;border-color:var(--acc);font-weight:600}
 .libx{margin:12px 0 8px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:4px 0 8px}
+.seg button{border:0;border-radius:0;min-height:40px;background:transparent;color:var(--dim)}
+.seg button[aria-pressed=true]{background:var(--soft);color:var(--acc2)}
 </style>
 <div class="tools">
-  <label class="btn" for="file">+ PDF или TXT<input id="file" type="file" accept=".pdf,.txt,.md,application/pdf,text/plain" multiple></label>
+  <label class="btn" for="file">+ Файлы<input id="file" type="file" accept=".pdf,.txt,.md,application/pdf,text/plain,image/*" multiple></label>
+  <label class="btn" for="cam">Снять<input id="cam" type="file" accept="image/*" capture="environment"></label>
   <button type="button" data-panel="pNote" aria-expanded="false">+ Заметка</button>
   <button type="button" data-panel="pLib" aria-expanded="false">Библиотека <span class="mono" id="libCount">0</span></button>
   <button type="button" data-panel="pSyn" aria-expanded="false">Синонимы</button>
 </div>
 <div id="status" class="status" role="status"></div>
+<div class="ocrbar" id="ocrBar" hidden><div style="flex:1"><span id="ocrMsg">Распознаю…</span><div class="bar"><i id="ocrFill"></i></div></div><button id="ocrStop" type="button">Стоп</button></div>
 
 <section class="panel" id="pNote" hidden>
   <h2>Новая заметка</h2>
@@ -110,7 +123,10 @@ header p{margin:0;color:var(--dim);font-size:15px;max-width:60ch}
   <p class="hint">Хранится в этом браузере. Удаление — двумя касаниями.</p>
   <ul id="libList"></ul>
   <div class="row libx"><button id="libExport" type="button">Выгрузить текст в файл</button></div>
-  <p class="hint">Файл JSON с текстом документов, заметками и словарём — чтобы проверить поиск на своих вопросах (tests/check.js).</p>
+  <p class="hint">Файл JSON с текстом документов, распознанным текстом, заметками и словарём — чтобы проверить поиск на своих вопросах (tests/check.js).</p>
+  <h2 style="margin-top:18px">Распознавание</h2>
+  <div class="seg" role="group" aria-label="Движок распознавания" id="engSeg"><button type="button" data-eng="auto">Авто</button><button type="button" data-eng="tess">Tesseract</button><button type="button" data-eng="pp">PP-OCRv5</button></div>
+  <p class="hint">Авто: сканы страниц читает Tesseract, фото и картинки на страницах — PP-OCRv5 (бумага под углом, тень, подписи на схемах). Всё на телефоне, без сети: модели загружаются один раз вместе с приложением.</p>
 </section>
 
 <section class="panel" id="pSyn" hidden>
@@ -127,6 +143,7 @@ header p{margin:0;color:var(--dim);font-size:15px;max-width:60ch}
 .meta{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--dim)}
 .meta>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pg{flex:none;font-family:"IBM Plex Mono",ui-monospace,monospace;color:var(--acc2);background:var(--soft);border-radius:8px;padding:1px 8px;white-space:nowrap}
+.pg.ocr{color:var(--amber);background:#33240f}
 .res h3{font-size:16px;line-height:1.35;margin:6px 0 6px;font-weight:600}
 .res p{margin:0;font-size:15px;color:#d5e0f0;overflow-wrap:anywhere}
 mark{background:#67a8ff33;color:var(--ink);border-radius:4px;padding:0 2px}
@@ -138,9 +155,9 @@ mark{background:#67a8ff33;color:var(--ink);border-radius:4px;padding:0 2px}
 <div id="empty" class="empty">
   <b>Библиотека пуста.</b>
   <ol>
-    <li>Добавьте PDF-руководства или текстовые файлы — можно сразу несколько.</li>
+    <li>Добавьте PDF-руководства, сканы, фото страниц и шильдиков или текстовые файлы — можно сразу несколько.</li>
     <li>Запишите заметку с объекта, если нужно.</li>
-    <li>Спрашивайте своими словами: «как выставить ноль», «ошибка Е05», «не включается».</li>
+    <li>Спрашивайте своими словами: «как выставить ноль», «ошибка Е05», «ток 22 мА», «клапан не открывается».</li>
   </ol>
 </div>
 <div id="results" aria-live="polite"></div>
@@ -150,8 +167,8 @@ footer{margin-top:28px;font-size:13px;color:var(--dim);border-top:1px solid var(
 footer p{margin:0 0 6px}
 </style>
 <footer>
-  <p>Ищет по словам с учётом окончаний («калибровка» найдёт «калибровать», «показывает» — «показания»), по словарю синонимов и по близости слов. Понимает коды и числа («Е05» = «E05», Pt100 ≠ Pt1000), исправляет опечатки и неверную раскладку. Порядок: сколько слов совпало, подходит ли раздел к вопросу («какое…» → характеристики, «почему не…» → неисправности), стоят ли слова рядом, насколько они редкие.</p>
-  <p>Пока не умеет: читать сканы и текст на картинках (нужно распознавание), искать по смыслу без общих слов. PDF читается модулем pdf.js: он загружается при первом открытии страницы, дальше работает без сети.</p>
+  <p>Ищет по словам с учётом окончаний («калибровка» найдёт «калибровать», «показывает» — «показания»), по словарю синонимов и по близости слов. Понимает коды и числа («Е05» = «E05», Pt100 ≠ Pt1000, «3,6 мА», «−50 °С» по «минус 50 градусов»), исправляет опечатки и неверную раскладку. Порядок: сколько слов совпало, подходит ли раздел к вопросу («какое…» → характеристики, «почему не…» и «22 мА» → неисправности), совпало ли в заголовке раздела, стоят ли слова рядом, насколько они редкие.</p>
+  <p>Сканы, фото страниц и шильдиков, подписи на схемах распознаются на этом устройстве (Tesseract и PP-OCRv5): распознанный текст ищется вместе с остальным, ошибки распознавания в одной-двух буквах прощаются. Пока не умеет: искать по смыслу без общих слов. PDF читается модулем pdf.js: он загружается при первом открытии страницы, дальше работает без сети.</p>
 </footer>
 </div>
 
@@ -162,7 +179,7 @@ footer p{margin:0 0 6px}
 .vbar b{display:block;font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vbar span{font-size:13px;color:var(--dim)}
 .vbody{max-width:900px;margin:0 auto;padding:14px max(4vw,12px) 40px}
-.pnav{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:10px}
+.pnav{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:10px;flex-wrap:wrap}
 #vCanvas{display:block;width:100%;height:auto;background:#fff;border-radius:10px}
 #vNote{font-size:14px;color:var(--amber);margin:8px 0}
 .ph{margin:22px 0 8px;font-size:14px;color:var(--dim);font-weight:500}
@@ -175,8 +192,8 @@ footer p{margin:0 0 6px}
   <div class="vbody">
     <div class="frag"><h4>Найденный фрагмент</h4><div id="vText"></div></div>
     <div id="vPdf">
-      <h4 class="ph">Страница документа</h4>
-      <div class="pnav"><button id="vPrev" type="button" aria-label="Предыдущая страница">‹</button><span class="mono" id="vPg"></span><button id="vNext" type="button" aria-label="Следующая страница">›</button></div>
+      <h4 class="ph" id="vHead">Страница документа</h4>
+      <div class="pnav"><button id="vPrev" type="button" aria-label="Предыдущая страница">‹</button><span class="mono" id="vPg"></span><button id="vNext" type="button" aria-label="Следующая страница">›</button><button id="vOcr" type="button">Распознать страницу</button></div>
       <div id="vNote"></div>
       <canvas id="vCanvas"></canvas>
     </div>
@@ -185,17 +202,19 @@ footer p{margin:0 0 6px}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="js/search/engine.js"></script>
+<script src="js/ocr/ocr.js"></script>
 <script>
 {
 const $ = s => document.querySelector(s);
-const { Engine, DEFAULT_SYNONYMS, SYNONYMS_VERSION, esc } = window.OfflineSearch;
+const { Engine, DEFAULT_SYNONYMS, SYNONYMS_VERSION, esc, tokenize, cleanOcr } = window.OfflineSearch;
 const E = new Engine(), docs = new Map(), files = new Map(), pdfCache = new Map();
-const PDF = () => window.pdfjsLib;
+const PDF = () => window.pdfjsLib, OCR = () => window.PageOCR;
 if (PDF()) PDF().GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 let db = null, last = null, view = null, timer = null;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const title = c => [c.title || (c.kind === 'pdf' ? 'Начало документа' : c.text.split('\n')[0].slice(0, 80)), c.sub].filter(Boolean).join(' › ');
-const pages = c => c.kind === 'note' ? '<span class="pg">заметка</span>' : c.kind === 'pdf' ? `<span class="pg">с. ${c.pages.length > 1 ? c.pages[0] + '–' + c.pages[c.pages.length - 1] : c.pages[0]}</span>` : '';
+const title = c => [c.title || (c.kind === 'pdf' ? 'Начало документа' : c.kind === 'image' ? 'Текст на фото' : c.text.split('\n')[0].slice(0, 80)), c.sub].filter(Boolean).join(' › ');
+const pages = c => c.kind === 'note' ? '<span class="pg">заметка</span>' : c.kind === 'image' ? '<span class="pg ocr">фото</span>'
+  : c.kind === 'pdf' ? `<span class="pg${c.ocr ? ' ocr' : ''}">с. ${c.pages.length > 1 ? c.pages[0] + '–' + c.pages[c.pages.length - 1] : c.pages[0]}${c.ocr ? ' · распозн.' : ''}</span>` : '';
 function status(msg, kind) { const el = $('#status'); el.textContent = msg || ''; el.className = 'status' + (kind ? ' ' + kind : ''); }
 
 /* хранение в браузере (если доступно) */
@@ -204,28 +223,52 @@ function idb(store, mode, fn) { return new Promise((res, rej) => { const t = db.
 async function save(doc, buf) { if (!db) return false; try { await idb('docs', 'readwrite', s => s.put(doc)); if (buf) await idb('files', 'readwrite', s => s.put(buf, doc.id)); return true; } catch (e) { return false; } }
 async function fileOf(id) { if (files.has(id)) return files.get(id); if (!db) return null; try { const b = await idb('files', 'readonly', s => s.get(id)); if (b) files.set(id, b); return b || null; } catch (e) { return null; } }
 
-/* чтение PDF: текст по страницам; строки крупнее основного шрифта помечаются «## » — по ним документ режется на разделы */
+/* чтение PDF: текст по страницам; строки крупнее основного шрифта помечаются «## » — по ним документ режется на разделы.
+   Заодно — какие страницы распознавать: без текста (скан), с крупными картинками или почти без текста (схемы, рисунки). */
 async function pdfText(buf, name) {
-  const pdf = await PDF().getDocument({ data: new Uint8Array(buf.slice(0)) }).promise, pages = [], sizes = new Map();
+  const task = PDF().getDocument({ data: new Uint8Array(buf.slice(0)) }), pdf = await task.promise, pages = [], sizes = new Map(), plan = [], lineY = [];
+  try {
   for (let i = 1; i <= pdf.numPages; i++) {
     status(`«${name}»: страница ${i} из ${pdf.numPages}`);
-    const page = await pdf.getPage(i), tc = await page.getTextContent();
-    let t = '', ly = null, lx = null, ln = 0; const hs = [];
+    const page = await pdf.getPage(i), tc = await page.getTextContent(), vp1 = page.getViewport({ scale: 1 });
+    let t = '', ly = null, lx = null, ln = 0; const hs = [], ys = [];
     for (const it of tc.items) {
       if (typeof it.str !== 'string') continue;
       const x = it.transform ? it.transform[4] : 0, y = it.transform ? it.transform[5] : 0;
       if (ly !== null && Math.abs(y - ly) > 2) { if (t && !t.endsWith('\n')) { t += '\n'; ln++; } }
       else if (lx !== null && x - lx > 1.5 && it.str && t && !/\s$/.test(t) && !/^\s/.test(it.str)) t += ' ';
       t += it.str;
+      if (ys[ln] === undefined && it.str.trim() && it.transform) ys[ln] = Math.round(1000 * vp1.convertToViewportPoint(x, y)[1] / vp1.height) / 1000;
       const h = Math.round(it.height || (it.transform ? Math.hypot(it.transform[2], it.transform[3]) : 0)), n = it.str.trim().length;
       if (n && h) { hs[ln] = Math.max(hs[ln] || 0, h); sizes.set(h, (sizes.get(h) || 0) + n); }
       if (it.hasEOL) { t += '\n'; ln++; }
       if (it.str || !it.hasEOL) { ly = y; lx = x + (it.width || 0); }
     }
-    pages.push({ t, hs }); page.cleanup();
+    const chars = t.replace(/\s/g, '').length;
+    if (chars < 40) plan.push({ p: i - 1, kind: 'scan' });
+    else if (chars < 200) plan.push({ p: i - 1, kind: 'figure' });
+    else if (chars < 3000) { try { if (await imageCover(page) >= 0.2) plan.push({ p: i - 1, kind: 'figure' }); } catch (e) {} }
+    pages.push({ t, hs }); lineY.push(ys); page.cleanup();
   }
-  pdf.destroy();
-  return markHeadings(pages, sizes);
+  } finally { task.destroy(); }
+  return { pages: markHeadings(pages, sizes), plan, lineY };
+}
+// доля страницы под картинками: по списку команд рисования (картинка рисуется в единичный квадрат текущей матрицы)
+async function imageCover(page) {
+  const ops = await page.getOperatorList(), O = PDF().OPS, vp = page.getViewport({ scale: 1 }), stack = [];
+  let m = [1, 0, 0, 1, 0, 0], area = 0;
+  const mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+  const IMG = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintImageXObjectRepeat, O.paintJpegXObject].filter(x => x !== undefined));
+  for (let i = 0; i < ops.fnArray.length; i++) {
+    const fn = ops.fnArray[i], a = ops.argsArray[i];
+    if (fn === O.save) stack.push(m);
+    else if (fn === O.restore) m = stack.pop() || [1, 0, 0, 1, 0, 0];
+    else if (fn === O.transform) m = mul(m, a);
+    else if (fn === O.paintFormXObjectBegin) { stack.push(m); if (a && a[0] && a[0].length === 6) m = mul(m, a[0]); }
+    else if (fn === O.paintFormXObjectEnd) m = stack.pop() || [1, 0, 0, 1, 0, 0];
+    else if (IMG.has(fn)) area += Math.abs(m[0] * m[3] - m[1] * m[2]);
+  }
+  return Math.min(1, area / (vp.width * vp.height));
 }
 function markHeadings(pages, sizes) {
   let body = 0, most = 0;
@@ -236,26 +279,150 @@ function markHeadings(pages, sizes) {
   const use = heads > 0 && (heads <= 3 || hchars <= all * 0.3);                            // крупного текста слишком много — это не заголовки
   return pages.map(p => (use ? p.t.split('\n').map((l, i) => (l.trim() && head(l.trim(), p.hs[i] || 0) ? '## ' + l.trim() : l)).join('\n') : p.t));
 }
+const isImage = f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(f.name);
+// прямоугольник в координатах PDF → пиксели холста (через точки: так работает и в новых версиях pdf.js)
+function vpRect(vp, it) {
+  const x = it.transform[4], y = it.transform[5], w = it.width || 0, h = it.height || Math.hypot(it.transform[2], it.transform[3]);
+  const a = vp.convertToViewportPoint(x, y), b = vp.convertToViewportPoint(x + w, y + h);
+  return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+}
 async function addFiles(list) {
+  let queued = 0;
   for (const f of list) {
-    const isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
+    const isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf', img = !isPdf && isImage(f);
     try {
-      let pages, buf = null;
+      let pages, buf = null, plan = [], lineY = null;
       if (isPdf) {
         if (!PDF()) throw new Error('модуль чтения PDF не загрузился. Откройте страницу один раз при интернете');
-        status(`Читаю «${f.name}»…`); buf = await f.arrayBuffer(); pages = await pdfText(buf, f.name);
-      } else pages = [await f.text()];
-      const doc = { id: uid(), name: f.name.replace(/\.[^.]+$/, ''), kind: isPdf ? 'pdf' : 'text', pages, added: Date.now(), size: f.size };
+        status(`Читаю «${f.name}»…`); buf = await f.arrayBuffer(); ({ pages, plan, lineY } = await pdfText(buf, f.name));
+      } else if (img) { buf = await f.arrayBuffer(); pages = ['']; plan = [{ p: 0, kind: 'photo' }]; }
+      else pages = [await f.text()];
+      const name = f.name === 'image.jpg' || /^camera/i.test(f.name) ? 'Фото ' + new Date().toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : f.name.replace(/\.[^.]+$/, '');
+      const doc = { id: uid(), name, kind: isPdf ? 'pdf' : img ? 'image' : 'text', pages, added: Date.now(), size: f.size };
+      if (img) doc.mime = f.type || 'image/jpeg';
+      if (lineY) doc.lineY = lineY;
+      if (plan.length) { doc.ocr = pages.map(() => ''); doc.ocrLines = pages.map(() => null); doc.ocrPlan = plan; }
       docs.set(doc.id, doc); E.addDoc(doc); if (buf) files.set(doc.id, buf);
       const kept = await save(doc, buf);
-      const scan = isPdf && pages.join('').replace(/\s/g, '').length < 40 * pages.length;
-      if (scan) status(`«${doc.name}» добавлен, но текста почти нет — похоже на скан. Сканам нужно распознавание, его в прототипе пока нет.`, 'warn');
-      else status(`«${doc.name}» добавлен: ${isPdf ? pages.length + ' стр., ' : ''}${E.chunksOf(doc.id)} фрагм.${kept ? '' : ' Сохранить в браузере не удалось — после закрытия страницы добавьте заново.'}`, kept ? 'ok' : 'warn');
+      if (plan.length && OCR()) { for (const j of plan) enqueue(doc.id, j.p, j.kind); queued += plan.length; }
+      const scans = plan.filter(j => j.kind === 'scan').length, figs = plan.length - scans;
+      const what = img ? 'фото — распознаю текст' : isPdf ? `${pages.length} стр.${scans ? `, сканов ${scans}` : ''}${figs ? `, страниц с картинками и схемами ${figs}` : ''}` : '';
+      status(`«${doc.name}» добавлен${what ? ': ' + what : ''}.${plan.length && !OCR() ? ' Распознавание не загрузилось — пока ищется по названию.' : ''}${kept ? '' : ' Сохранить в браузере не удалось — после закрытия страницы добавьте заново.'}`, kept ? 'ok' : 'warn');
     } catch (e) { status(`Не удалось прочитать «${f.name}»: ${e.message || e}`, 'err'); }
   }
   refresh();
+  if (queued) runQueue();
 }
 $('#file').addEventListener('change', e => { const l = [...e.target.files]; e.target.value = ''; if (l.length) addFiles(l); });
+$('#cam').addEventListener('change', e => { const l = [...e.target.files]; e.target.value = ''; if (l.length) addFiles(l); });
+
+/* распознавание в фоне: очередь страниц. Сначала сканы (Tesseract), потом фото и картинки (PP-OCRv5),
+   в конце — сканы, которые Tesseract прочитал неуверенно (ещё раз PP-OCRv5): движок меняется реже, памяти нужно меньше. */
+const ENG_KEY = 'toir-ocr-engine';
+let engPref = 'auto'; try { engPref = localStorage.getItem(ENG_KEY) || 'auto'; } catch (e) {}
+const queue = []; let running = false, stopToken = 0, doneCount = 0, totalCount = 0, currentId = null, okCount = 0, errCount = 0, fellBack = '';
+const order = j => (j.engine === 'pp' ? 2 : j.kind === 'scan' ? 0 : 1);
+function enqueue(id, p, kind, engine) {
+  if (queue.some(j => j.id === id && j.p === p && j.engine === engine)) return;
+  queue.push({ id, p, kind, engine }); totalCount++;
+  queue.sort((a, b) => order(a) - order(b));
+}
+function ocrBar(msg, frac) { $('#ocrBar').hidden = !msg; if (msg) { $('#ocrMsg').textContent = msg; $('#ocrFill').style.width = Math.round(100 * Math.max(0, Math.min(1, frac || 0))) + '%'; } }
+async function pageCanvas(doc, p) {
+  // страница PDF или фото → холст для распознавания; у PDF ещё рамки строк текстового слоя (их распознавать не нужно)
+  const buf = await fileOf(doc.id); if (!buf) throw new Error('файл не найден в хранилище');
+  if (doc.kind === 'image') {
+    const bmp = await createImageBitmap(new Blob([buf], { type: doc.mime || 'image/jpeg' }));
+    return { src: bmp, boxes: [], done: () => bmp.close && bmp.close() };
+  }
+  let pp = pdfCache.get(doc.id);
+  if (!pp) { pp = PDF().getDocument({ data: new Uint8Array(buf.slice(0)) }).promise; pdfCache.set(doc.id, pp); }
+  const pdf = await pp;
+  {
+    const page = await pdf.getPage(p + 1), v1 = page.getViewport({ scale: 1 });
+    const s = Math.min(2200 / v1.width, Math.sqrt(9e6 / (v1.width * v1.height))), vp = page.getViewport({ scale: s });
+    const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: g, viewport: vp }).promise;
+    const tc = await page.getTextContent(), boxes = [];
+    for (const it of tc.items) {
+      if (!it.str || !it.str.trim() || !it.transform) continue;
+      const [x1, y1, x2, y2] = vpRect(vp, it);
+      boxes.push([x1 / c.width, y1 / c.height, x2 / c.width, y2 / c.height]);
+    }
+    page.cleanup();
+    return { src: c, boxes, done: () => { c.width = c.height = 0; } };
+  }
+}
+// строка распознанного текста, которая лежит на тексте страницы (его и так видно поиску), отбрасывается
+function overText(l, boxes) {
+  const area = Math.max(1e-9, (l.x1 - l.x0) * (l.y1 - l.y0)); let cover = 0;
+  for (const b of boxes) { const w = Math.min(l.x1, b[2]) - Math.max(l.x0, b[0]), h = Math.min(l.y1, b[3]) - Math.max(l.y0, b[1]); if (w > 0 && h > 0) cover += w * h; }
+  return cover / area >= 0.5;
+}
+async function runQueue() {
+  if (running || !OCR()) return;
+  running = true; const token = ++stopToken;
+  try {
+    while (queue.length && token === stopToken) {
+      const j = queue.shift(), doc = docs.get(j.id); currentId = j.id;
+      if (!doc || !doc.ocrPlan) { doneCount++; continue; }
+      const plan = doc.ocrPlan.find(x => x.p === j.p); if (!plan || (plan.done && !j.engine && !j.force)) { doneCount++; continue; }
+      const head = `«${doc.name}»${doc.kind === 'pdf' ? `, с. ${j.p + 1}` : ''}`, base = doneCount / Math.max(1, totalCount);
+      ocrBar(`Распознаю ${head}…`, base);
+      let pc = null;
+      try {
+        pc = await pageCanvas(doc, j.p);
+        const t0 = performance.now();
+        const res = await OCR().recognize(pc.src, {
+          kind: j.kind, engine: j.engine || engPref, switchOk: false, abort: () => token !== stopToken,
+          stage: t => ocrBar(`${head}: ${t.replace(/…$/, '')}…`, base), progress: v => ocrBar($('#ocrMsg').textContent, base + v / Math.max(1, totalCount))
+        });
+        if (token !== stopToken) break;
+        let lines = res.lines;
+        if (j.kind === 'figure') lines = lines.filter(l => !overText(l, pc.boxes));
+        lines = lines.map(l => ({ ...l, t: cleanOcr(l.t).trim() })).filter(l => l.t);
+        doc.ocr[j.p] = lines.map(l => l.t).join('\n'); doc.ocrLines[j.p] = lines;
+        if (j.kind === 'figure' && lines.length && doc.lineY && doc.lineY[j.p]) {
+          // сколько строк страницы стоит выше первой подписи картинки — после них и встаёт её текст
+          const top = Math.min(...lines.map(l => l.y0)), ys = doc.lineY[j.p], k = ys.findIndex(y => y !== null && y !== undefined && y > top);
+          (doc.ocrAt = doc.ocrAt || [])[j.p] = k < 0 ? ys.length : k;
+        }
+        Object.assign(plan, { done: true, engine: res.engine, conf: res.conf, sec: Math.round((performance.now() - t0) / 100) / 10 });
+        if (res.weak) enqueue(doc.id, j.p, j.kind, 'pp');           // Tesseract прочитал неуверенно — ещё раз PP-OCRv5 в конце очереди
+        if (res.fallback) fellBack = res.engine === 'pp' ? 'Tesseract не запустился — читает PP-OCRv5.' : 'PP-OCRv5 не запустился — читает Tesseract.';
+        okCount++;
+        E.addDoc(doc); await save(doc);
+      } catch (e) {
+        if (token !== stopToken) break;
+        console.warn('ТОиР: распознавание', e);
+        Object.assign(plan, { done: true, error: String(e.message || e) });
+        errCount++;
+        status(`${head}: распознать не получилось — ${e.message || e}`, 'warn');
+        await save(doc);
+      } finally { if (pc) pc.done(); }
+      doneCount++;
+      refreshSoon();
+    }
+  } finally {
+    running = false; currentId = null;
+    if (token === stopToken) {
+      ocrBar(null);
+      if (okCount || errCount) status(`${okCount ? `Распознано страниц и фото: ${okCount}. Текст ищется вместе с остальным.` : ''}${errCount ? ` Не распознано: ${errCount} — «Распознать» в библиотеке повторит.` : ''}${fellBack ? ' ' + fellBack : ''}`.trim(), errCount ? 'warn' : 'ok');
+      doneCount = totalCount = okCount = errCount = 0; fellBack = '';
+    }
+    refresh();
+  }
+}
+$('#ocrStop').addEventListener('click', () => {
+  stopToken++; queue.length = 0; doneCount = totalCount = okCount = errCount = 0; running = false;
+  if (OCR()) OCR().dispose();
+  ocrBar(null); status('Распознавание остановлено. Продолжить — «Распознать» в библиотеке.', 'warn'); refresh();
+});
+let soon = 0; function refreshSoon() { if (!soon) soon = setTimeout(() => { soon = 0; refresh(); }, 1500); }
+function setEng(v) { engPref = v; try { localStorage.setItem(ENG_KEY, v); } catch (e) {} document.querySelectorAll('#engSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.eng === v))); }
+$('#engSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setEng(b.dataset.eng); });
+setEng(engPref);
 
 /* заметки, библиотека, панели */
 $('#noteForm').addEventListener('submit', async e => {
@@ -275,10 +442,13 @@ function panel(id) {
 }
 document.querySelectorAll('[data-panel]').forEach(b => b.addEventListener('click', () => panel(b.dataset.panel)));
 $('#libList').addEventListener('click', async e => {
+  const r = e.target.closest('.rec');
+  if (r) { const d = docs.get(r.dataset.id); if (d && d.ocrPlan) { for (const j of d.ocrPlan) if (!j.done || j.error) { delete j.error; enqueue(d.id, j.p, j.kind); } runQueue(); refresh(); } return; }
   const b = e.target.closest('.del'); if (!b) return;
   if (!b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = 'Точно удалить?'; setTimeout(() => { b.classList.remove('arm'); b.textContent = 'Удалить'; }, 3000); return; }
   const id = b.dataset.id, d = docs.get(id);
   docs.delete(id); files.delete(id); pdfCache.delete(id); E.removeDoc(id);
+  for (let i = queue.length - 1; i >= 0; i--) if (queue[i].id === id) queue.splice(i, 1);
   if (db) { try { await idb('docs', 'readwrite', s => s.delete(id)); await idb('files', 'readwrite', s => s.delete(id)); } catch (err) {} }
   status(`«${d ? d.name : 'Документ'}» удалён.`); refresh();
 });
@@ -287,8 +457,8 @@ $('#libExport').addEventListener('click', async () => {
   const list = [...docs.values()];
   if (!list.length) { status('Библиотека пуста — выгружать нечего.', 'warn'); return; }
   const now = new Date(), day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  const data = { app: 'toir-spravochnik', kind: 'biblioteka', version: 1, exported: now.toISOString(), synonyms: synActive,
-    docs: list.map(d => ({ id: d.id, name: d.name, kind: d.kind, pages: d.pages, added: d.added })) };
+  const data = { app: 'toir-spravochnik', kind: 'biblioteka', version: 2, exported: now.toISOString(), synonyms: synActive,
+    docs: list.map(d => ({ id: d.id, name: d.name, kind: d.kind, pages: d.pages, ...(d.ocr ? { ocr: d.ocr, ocrPlan: d.ocrPlan.map(j => ({ p: j.p, kind: j.kind })) } : {}), ...(d.ocrAt ? { ocrAt: d.ocrAt } : {}), added: d.added })) };
   const name = `biblioteka-${day}.json`, blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const done = `Выгружен текст ${list.length} материалов и словарь. Файл можно прислать для проверки поиска.`;
   let dl = null;
@@ -302,15 +472,26 @@ $('#libExport').addEventListener('click', async () => {
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
   status(done, 'ok');
 });
+function ocrState(d) {
+  if (!d.ocrPlan || !d.ocrPlan.length) return '';
+  const all = d.ocrPlan.length, done = d.ocrPlan.filter(j => j.done && !j.error).length, err = d.ocrPlan.filter(j => j.error).length;
+  const inQueue = queue.some(j => j.id === d.id) || currentId === d.id;
+  if (done === all) return d.kind === 'image' ? ' · текст распознан' : ` · распознано стр.: ${done}`;
+  return `<span class="wait"> · ${inQueue ? 'распознаётся' : 'ждёт распознавания'}: ${done} из ${all}${err ? `, ошибок ${err}` : ''}</span>`;
+}
 function refresh() {
   const list = [...docs.values()].sort((a, b) => b.added - a.added), st = E.stats();
   $('#libCount').textContent = list.length;
   $('#stat').textContent = list.length ? `${st.docs} док. · ${st.chunks} фрагм. · ${st.terms} слов в индексе` : 'библиотека пуста';
-  $('#libList').innerHTML = list.length ? list.map(d => `<li><div><b>${esc(d.name)}</b><span>${d.kind === 'pdf' ? 'PDF · ' + d.pages.length + ' стр.' : d.kind === 'note' ? 'Заметка' : 'Текст'} · ${E.chunksOf(d.id)} фрагм.</span></div><button type="button" class="del" data-id="${esc(d.id)}">Удалить</button></li>`).join('') : '<li><span>Пока пусто</span></li>';
+  const kind = d => d.kind === 'pdf' ? 'PDF · ' + d.pages.length + ' стр.' : d.kind === 'note' ? 'Заметка' : d.kind === 'image' ? 'Фото' : 'Текст';
+  $('#libList').innerHTML = list.length ? list.map(d => {
+    const pend = d.ocrPlan && d.ocrPlan.some(j => !j.done || j.error) && !queue.some(j => j.id === d.id) && OCR();
+    return `<li><div><b>${esc(d.name)}</b><span>${kind(d)} · ${E.chunksOf(d.id)} фрагм.${ocrState(d)}</span></div><div class="acts">${pend ? `<button type="button" class="rec" data-id="${esc(d.id)}">Распознать</button>` : ''}<button type="button" class="del" data-id="${esc(d.id)}">Удалить</button></div></li>`;
+  }).join('') : '<li><span>Пока пусто</span></li>';
   $('#empty').hidden = list.length > 0;
   const ex = $('#examples');
   ex.hidden = !list.length || !!$('#q').value.trim();
-  ex.innerHTML = ['как выставить ноль', 'какое напряжение питания', 'не включается'].map(q => `<button type="button">${q}</button>`).join('');
+  ex.innerHTML = ['как выставить ноль', 'какое напряжение питания', 'не включается', 'ток 22 мА'].map(q => `<button type="button">${q}</button>`).join('');
   run();
 }
 $('#examples').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { $('#q').value = b.textContent; run(); } });
@@ -319,7 +500,7 @@ $('#examples').addEventListener('click', e => { const b = e.target.closest('butt
 const look = a => a.replace(/[авекмнорстух]/g, c => 'abekmhopctyx'['авекмнорстух'.indexOf(c)]);   // «е» и «e» на вид одинаковы — показываем один раз
 const chip = g => {
   const seen = new Set(), a = g.alts.filter(x => !seen.has(look(x)) && seen.add(look(x)));
-  return `<span class="chip">${esc(a.slice(0, 3).join(' / '))}${a.length > 3 ? ` <span class="more">+${a.length - 3}</span>` : ''}</span>`;
+  return `<span class="chip">${esc(a.slice(0, 3).join(' / '))}${a.length > 3 ? ` <span class="more">+${a.length - 3}</span>` : ''}${g.fz ? ` <span class="more" title="похожие слова в распознанном тексте">≈${g.fz.length}</span>` : ''}</span>`;
 };
 function run() {
   const q = $('#q').value.trim();
@@ -339,41 +520,90 @@ $('#searchForm').addEventListener('submit', e => { e.preventDefault(); clearTime
 $('#results').addEventListener('click', e => { const a = e.target.closest('.res'); if (a) openViewer(+a.dataset.i); });
 $('#results').addEventListener('keydown', e => { const a = e.target.closest('.res'); if (a && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openViewer(+a.dataset.i); } });
 
-/* просмотр: страница PDF + фрагмент с подсветкой */
+/* просмотр: страница PDF или фото с подсветкой найденного + фрагмент */
 async function openViewer(i) {
   const x = last && last.results[i]; if (!x) return;
   const c = x.chunk;
-  view = { x, page: c.pages[0] || 1, task: null };
+  // найденные слова фрагмента — по ним подсвечиваются строки на странице
+  const words = new Set(); for (const p of x.marks) { const t = c.toks[1][p]; if (t) words.add(t.t); }
+  view = { x, page: c.pages[0] || 1, task: null, words };
   $('#vDoc').textContent = c.docName; $('#vSec').textContent = title(c);
   $('#vText').innerHTML = E.markup(c, x.marks);
   $('#vNote').textContent = '';
   $('#viewer').hidden = false; document.body.classList.add('lock'); $('#viewer').scrollTop = 0; $('#vClose').focus();
-  $('#vPdf').hidden = c.kind !== 'pdf';
-  if (c.kind === 'pdf') drawPage();
+  $('#vPdf').hidden = c.kind !== 'pdf' && c.kind !== 'image';
+  $('#vHead').textContent = c.kind === 'image' ? 'Фото' : 'Страница документа';
+  if (c.kind === 'pdf' || c.kind === 'image') drawPage();
+}
+const lit = (text, words) => tokenize(text).some(t => words.has(t.t));
+// найденное на странице: прямоугольник [x0, y0, x1, y1] или четыре угла строки под углом (8 чисел), в долях страницы
+function highlight(g, W, H, rects) {
+  g.save(); g.fillStyle = 'rgba(255, 214, 10, 0.35)'; g.strokeStyle = 'rgba(240, 162, 74, 0.95)'; g.lineWidth = Math.max(2, W / 500);
+  for (const r of rects) {
+    const q = r.length === 8 ? r : [r[0], r[1], r[2], r[1], r[2], r[3], r[0], r[3]];
+    g.beginPath(); for (let i = 0; i < 8; i += 2) g[i ? 'lineTo' : 'moveTo'](q[i] * W, q[i + 1] * H); g.closePath(); g.fill(); g.stroke();
+  }
+  g.restore();
 }
 async function drawPage() {
-  const c = view.x.chunk, d = docs.get(c.docId), n = d ? d.pages.length : 1;
-  $('#vPg').textContent = `с. ${view.page} из ${n}`;
+  const c = view.x.chunk, d = docs.get(c.docId), n = d ? Math.max(d.pages.length, 1) : 1, p = view.page - 1;
+  $('#vPg').textContent = c.kind === 'image' ? '' : `с. ${view.page} из ${n}`;
+  $('#vPrev').hidden = $('#vNext').hidden = c.kind === 'image';
   $('#vPrev').disabled = view.page <= 1; $('#vNext').disabled = view.page >= n;
+  const plan = d && d.ocrPlan && d.ocrPlan.find(j => j.p === p);
+  $('#vOcr').hidden = !OCR() || !d; $('#vOcr').textContent = plan && plan.done ? 'Распознать заново' : 'Распознать страницу';
+  const what = !plan ? '' : plan.kind === 'photo' ? 'Текст фото' : plan.kind === 'scan' ? 'Текст страницы' : 'Текст картинок на этой странице';
+  $('#vNote').textContent = plan && plan.done && !plan.error ? `${what} распознан на телефоне (${plan.engine === 'pp' ? 'PP-OCRv5' : 'Tesseract'}${plan.sec ? ', ' + plan.sec + ' с' : ''}) — возможны ошибки в буквах.` : '';
   const buf = await fileOf(c.docId), cv = $('#vCanvas');
-  if (!buf || !PDF()) { cv.hidden = true; $('#vNote').textContent = 'Страницу показать не получилось — ниже текст найденного фрагмента.'; return; }
+  if (!buf || (c.kind === 'pdf' && !PDF())) { cv.hidden = true; $('#vNote').textContent = 'Страницу показать не получилось — выше текст найденного фрагмента.'; return; }
   cv.hidden = false;
+  const rects = [];
+  const ocrLines = d.ocrLines && d.ocrLines[p];
+  if (ocrLines) for (const l of ocrLines) if (lit(l.t, view.words)) rects.push(l.q || [l.x0, l.y0, l.x1, l.y1]);
   try {
-    let p = pdfCache.get(c.docId);
-    if (!p) { p = PDF().getDocument({ data: new Uint8Array(buf.slice(0)) }).promise; pdfCache.set(c.docId, p); }
-    const pdf = await p, page = await pdf.getPage(view.page);
+    if (c.kind === 'image') {
+      const bmp = await createImageBitmap(new Blob([buf], { type: d.mime || 'image/jpeg' }));
+      const w = Math.min(bmp.width, (cv.parentElement.clientWidth || 360) * (window.devicePixelRatio || 1)), s = w / bmp.width;
+      cv.width = Math.round(bmp.width * s); cv.height = Math.round(bmp.height * s);
+      const g = cv.getContext('2d'); g.drawImage(bmp, 0, 0, cv.width, cv.height); bmp.close && bmp.close();
+      highlight(g, cv.width, cv.height, rects);
+      return;
+    }
+    let pp = pdfCache.get(c.docId);
+    if (!pp) { pp = PDF().getDocument({ data: new Uint8Array(buf.slice(0)) }).promise; pdfCache.set(c.docId, pp); }
+    const pdf = await pp, page = await pdf.getPage(view.page);
     const w = cv.parentElement.clientWidth || 360, s1 = page.getViewport({ scale: 1 });
     const vp = page.getViewport({ scale: Math.min(4, (w / s1.width) * (window.devicePixelRatio || 1)) });
     if (view.task) view.task.cancel();
     cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height);
     view.task = page.render({ canvasContext: cv.getContext('2d'), viewport: vp });
     await view.task.promise;
-  } catch (e) { if (!e || e.name !== 'RenderingCancelledException') $('#vNote').textContent = 'Страницу показать не получилось — ниже текст найденного фрагмента.'; }
+    // подсветка найденного в тексте страницы: куски текстового слоя, где есть найденные слова
+    const tc = await page.getTextContent();
+    for (const it of tc.items) {
+      if (!it.str || !it.transform || !lit(it.str, view.words)) continue;
+      const [x1, y1, x2, y2] = vpRect(vp, it);
+      rects.push([x1 / cv.width, y1 / cv.height, x2 / cv.width, y2 / cv.height]);
+    }
+    highlight(cv.getContext('2d'), cv.width, cv.height, rects);
+  } catch (e) { if (!e || e.name !== 'RenderingCancelledException') $('#vNote').textContent = 'Страницу показать не получилось — выше текст найденного фрагмента.'; }
 }
 function closeViewer() { $('#viewer').hidden = true; document.body.classList.remove('lock'); if (view && view.task) view.task.cancel(); view = null; }
 $('#vClose').addEventListener('click', closeViewer);
 $('#vPrev').addEventListener('click', () => { if (view && view.page > 1) { view.page--; drawPage(); } });
 $('#vNext').addEventListener('click', () => { const d = view && docs.get(view.x.chunk.docId); if (d && view.page < d.pages.length) { view.page++; drawPage(); } });
+// «Распознать страницу»: страница с текстом — читаются только картинки и схемы; без текста — вся страница
+$('#vOcr').addEventListener('click', async () => {
+  const d = view && docs.get(view.x.chunk.docId); if (!d) return;
+  const p = view.page - 1, kind = d.kind === 'image' ? 'photo' : (String(d.pages[p] || '').replace(/\s/g, '').length < 40 ? 'scan' : 'figure');
+  if (!d.ocrPlan) { d.ocrPlan = []; d.ocr = d.pages.map(() => ''); d.ocrLines = d.pages.map(() => null); }
+  let plan = d.ocrPlan.find(j => j.p === p); if (!plan) { plan = { p, kind }; d.ocrPlan.push(plan); }
+  plan.done = false; delete plan.error;
+  enqueue(d.id, p, kind); queue.find(j => j.id === d.id && j.p === p).force = true;
+  $('#vOcr').disabled = true; $('#vNote').textContent = 'Распознаю страницу…';
+  await runQueue(); $('#vOcr').disabled = false;
+  if (view) drawPage();
+});
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && view) closeViewer(); });
 
 /* словарь синонимов: свой хранится в браузере; новые строки стандартного словаря дописываются к нему один раз */
@@ -406,7 +636,7 @@ $('#synReset').addEventListener('click', () => { $('#synText').value = DEFAULT_S
   if (synAdded) status(`В ваш словарь синонимов добавлены новые строки из стандартного: ${synAdded}.`, 'ok');
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  if (!PDF()) status('Модуль чтения PDF не загрузился. Текстовые файлы и заметки работают.', 'warn');
+  if (!PDF()) status('Модуль чтения PDF не загрузился. Текстовые файлы, фото и заметки работают.', 'warn');
 })();
 }
 </script>

@@ -36,9 +36,19 @@ E.setSynonyms(synText);
 
 const low = s => String(s || '').toLowerCase().replace(/ё/g, 'е');
 const secOf = c => [c.title, c.sub].filter(Boolean).join(' › ');
+// у распознанного текста заголовок бывает с ошибкой («Примые участки»): раздел засчитывается, если отличается
+// не больше чем на одну букву на каждые восемь
+function lev(a, b) { let p = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[b.length]; }
+function near(hay, needle) {
+  if (hay.includes(needle)) return true;
+  const max = Math.floor(needle.length / 8); if (!max) return false;
+  for (let i = 0; i + needle.length - max <= hay.length; i++) for (let L = needle.length - max; L <= needle.length + max; L++) if (lev(hay.slice(i, i + L), needle) <= max) return true;
+  return false;
+}
 function fits(c, ok) {
   const [d, s] = ok.split('|').map(x => low(x).trim());
-  return (!d || low(c.docName).includes(d)) && (!s || low(secOf(c)).includes(s));
+  const has = (hay, n) => (c.ocr ? near(low(hay), n) : low(hay).includes(n));
+  return (!d || low(c.docName).includes(d)) && (!s || has(secOf(c), s));
 }
 
 const rows = [];
