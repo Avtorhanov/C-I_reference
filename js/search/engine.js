@@ -2,19 +2,24 @@
    Работает без интернета и без зависимостей:
    - русский стеммер (Snowball) + «семейная» основа: калибровка / калибровать → «калибр», показывает / показания → «показ»;
      лёгкий английский стеммер: calibration / calibrating → «calibr»;
-   - документ режется на фрагменты по заголовкам («4.5 …», «## …», 【…】), иначе по страницам; колонтитулы и оглавление убираются;
-     у подраздела («3.1 Отсечка») помнится раздел («3 Настройка») — по нему понятен тип подраздела;
+   - документ режется на фрагменты по заголовкам («4.5 …», «## …», 【…】, «Приложение А …»), иначе по страницам; колонтитулы
+     и оглавление убираются; у подраздела («3.1 Отсечка») помнится раздел («3 Настройка») — по нему понятен тип подраздела;
+     номера заголовков идут по порядку: пункты списков («1 Подать газ» внутри 14.1.5), строки таблиц и обрывки оглавления
+     заголовками не считаются, а заголовок главы, повторённый вверху каждой страницы, выбрасывается;
    - распознанный текст (сканы, фото, картинки на страницах — doc.ocr) ищется вместе с текстом страницы; ошибки распознавания
      прощаются: слово, где кириллица перемешана с латиницей («НАRТ», «IР65»), читается в одном алфавите, а слово запроса
      находит в распознанном тексте похожее слово с ошибкой в одной-двух буквах;
    - индекс хранит и слово, и основу; запрос ищется по началу основы, числа — точно (Pt100 ≠ Pt1000, 05 = 5, 3,6 = 3.6);
-     «−50 °С» находится по «минус 50» и «50 градусов»;
+     «−50 °С» находится по «минус 50» и «50 градусов»; краткое прилагательное («исправен») находится по полной форме («исправность»);
    - коды и обозначения: «Е05» кириллицей = «E05» латиницей; единица при числе не теряется («24 В»);
    - опечатки («калибравка») и неверная раскладка («rjhhtrnbhjdrf») исправляются, если исправленное слово есть в библиотеке или словаре;
    - синонимы — общий словарь движка: строка «вольтаж = напряжение = V», можно фразы: «кз = короткое замыкание»;
    - тип вопроса → тип раздела: «какое напряжение» → характеристики, «как выставить ноль» → настройка, «почему не…» → неисправности,
-     ток вне 3,8–20,5 мА («22 мА», «3,6 мА») → неисправности и коды;
-   - порядок выдачи: сколько понятий вопроса совпало (слова с общим синонимом, «ток» и «мА», — одно понятие) → подходит ли раздел
+     «как проверить исправность» → проверка, ток вне 3,8–20,5 мА («22 мА», «3,6 мА») → неисправности и коды;
+   - название прибора или изготовителя в вопросе («калибровка нуля миракс») ставит первыми фрагменты документов этого прибора:
+     названием считается слово капсом или латиницей из имени файла, начала первой страницы или имени изготовителя («ООО «ЭРИС»»),
+     которое в тексте документа не встречается со строчной буквы;
+   - порядок выдачи: названный прибор → сколько понятий вопроса совпало (слова с общим синонимом, «ток» и «мА», — одно понятие) → подходит ли раздел
      к типу вопроса → совпало ли в заголовке раздела → своя заметка выше документа → сколько совпало всего, с глаголами
      («выставить», «поменять») → стоят ли слова рядом → BM25 (заголовок ×2).
    Файл: js/search/engine.js. В браузере: window.OfflineSearch, в Node: require('./engine'). */
@@ -206,6 +211,7 @@
     ['setup', 'настройка и калибровка', 'настро настраив калибр откалибр выстав задат задать установ измен помен перенастр сброс сбрас обнул возврат меню пароль ноль нол нул диапазон шкал демпф корректир подстр автонастр автокалибр zero trim calibr reset restore setup config rerange damping menu password'],
     ['codes', 'коды ошибок', 'код кода коды ошибк означа значит расшифр error err alarm'],
     ['fault', 'неисправности', 'не нет почему неисправ поломк отказ авари диагност сбой сбоя обрыв замыкан кз утечк течь перегрев плава скач раскач нестабильн дрейф завис мига пропада потер врет завыш заниж зашкал замерз обмерз засор забил налип отрицательн troubleshoot fault problem unstable stuck'],
+    ['check', 'проверка исправности', 'провер исправн исправен работоспособ выяв убед тестир самодиагност check'],
     ['service', 'обслуживание и поверка', 'обслуживан периодичн часто чистк чист очист продув поверк межповерочн maintenance clean'],
     ['safety', 'безопасность', 'безопасн опасн safety']
   ].map(([id, name, cues]) => ({ id, name, cues: W(cues) }));
@@ -215,6 +221,7 @@
     ['setup', /настройк|калибровк|корректировк|подстройк|конфигур|меню|программирован|диапазон|демпф|нул[яьюе]|сброс|заводск|возврат|паролем|пароль|поверк|автонастройк|zero|trim|range|calibrat|setup|configur|menu|damping|reset|password/],
     ['codes', /код[аы]? ошиб|коды|ошибк|сообщени|error|alarm/],
     ['fault', /неисправн|отказ|ремонт|устранени|диагностик|troubleshoot|fault|diagnos|задаваемые вопросы|faq|проблем/],
+    ['check', /проверк|тестирован|работоспособн|(^|[^е])исправност|самодиагност|self-test|check/],   // «неисправности» — не проверка
     ['service', /обслуживан|поверк|периодичн|maintenance|cleaning/],
     ['safety', /безопасн|safety|warning|предупрежд/]
   ];
@@ -222,7 +229,8 @@
   // с ключевыми словами типов с точностью до одной буквы
   const TYPE_WORDS = [['spec', 'характеристик'], ['wiring', 'подключени монтаж схема клеммы'],
     ['setup', 'настройк калибровк корректировк диапазон демпфирован пароль'], ['codes', 'ошибок ошибки сообщени'],
-    ['fault', 'неисправн устранени диагностик ремонт'], ['service', 'обслуживан поверк периодичност'], ['safety', 'безопасност']].map(([id, w]) => [id, W(w)]);
+    ['fault', 'неисправн устранени диагностик ремонт'], ['check', 'проверк тестирован работоспособн'], ['service', 'обслуживан поверк периодичност'],
+    ['safety', 'безопасност']].map(([id, w]) => [id, W(w)]);
   function sectionTypes(title, ocr) {
     const t = title.toLowerCase().replace(/ё/g, 'е'), out = SECTIONS.filter(([, re]) => re.test(t)).map(([id]) => id);
     if (ocr) for (const w of t.match(/[а-я]{6,}/g) || []) for (const [id, keys] of TYPE_WORDS)
@@ -251,6 +259,10 @@
   const HEAD_OCR = /^(\d{1,2}(?:\.\d{1,2}){0,3})\.?([A-ZА-ЯЁ][a-zа-яёА-ЯЁ]{2,}[^.!?:;,]{0,68})$/u;
   const SUB = /^[【\[]\s*([^】\])]*[А-Яа-яЁё][^】\])]*)[】\])]/u;
   const SUB_OCR = /^[【\[{]\s*([А-ЯЁA-Z][^】\]})]{2,60}?)\s*[】\]})]?$/u;     // «{Клапан не перемещается]», «[Автоколебания» без скобки
+  // «Приложение А. Сертификат…», «ПРИЛОЖЕНИЕ Б (обязательное)», «Приложение 1 Схемы»; «Приложение Б содержит…» — текст, а не заголовок
+  const APPENDIX = /^(?:ПРИЛОЖЕНИЕ|Приложение)\s+(?:[А-ЯЁA-Z]|\d{1,2})(?:\s*[.)]|\s*$|\s+[(«"А-ЯЁA-Z])/u;
+  const isAppendix = l => l.length <= 110 && APPENDIX.test(l) && !/[.:;,]$/.test(l);
+  const TOC = /(\.\s?){5,}|…{2,}|_{5,}/;
   const MAX_CHUNK = 1400, PART = 900;
 
   // страницы → строки {l, o}: o — строка из распознанного текста (doc.ocr), а не из текста страницы
@@ -259,9 +271,10 @@
     const key = x => x.l.replace(/\d+/g, '#'), cnt = new Map();
     if (pl.length >= 3) for (const ls of pl) for (const k of new Set(ls.map(key))) cnt.set(k, (cnt.get(k) || 0) + 1);
     const thr = Math.max(3, Math.ceil(pl.length * 0.5));
-    return pl.map(ls => ls.filter(x =>
+    return pl.map(ls => ls.filter((x, k) =>
       !/^[\d\s\-–—/]{1,9}$/.test(x.l) &&                                         // номер страницы
-      !/(\.\s?){5,}|…{2,}|_{5,}/.test(x.l) &&                                    // строка оглавления
+      !TOC.test(x.l) &&                                                          // строка оглавления
+      !(k > 0 && k + 1 < ls.length && x.l.length < 120 && TOC.test(ls[k - 1].l) && TOC.test(ls[k + 1].l)) &&   // её перенос: «18.6 Очистка … (для»
       !(pl.length >= 3 && x.l.length < 120 && (cnt.get(key(x)) || 0) >= thr)));   // колонтитул
   }
   // Текст картинки встаёт на своё место среди строк страницы (doc.ocrAt — сколько строк страницы выше картинки), иначе в конец.
@@ -284,8 +297,44 @@
     }
     return out;
   }
+  // номера заголовков сравниваются как в оглавлении: 14 < 14.1 < 14.1.5 < 14.2 < 15
+  function numLess(a, b) { for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] < b[i]; return a.length < b.length; }
+  // Нумерованные заголовки идут по порядку. Из строк вида «номер Текст» берётся самая длинная возрастающая цепочка номеров
+  // (следующая глава — не дальше чем через четыре); заголовок, под которым есть текст, весит вдвое больше строки без текста
+  // (оглавление). Пункты списков («1 Подать газ» внутри 14.1.5), строки таблиц («5 CurrentGas …») и обрывки оглавления
+  // в цепочку не попадают и остаются текстом. Строка, такая же, как принятый заголовок, в начале страницы — колонтитул главы
+  // («16 Корректировка нуля…» вверху каждой страницы главы 16): она выбрасывается, и шаги 16.1 на следующей странице остаются в 16.1.
+  // Ответ: «страница:строка» → найденный заголовок, null — текст, 'drop' — колонтитул.
+  function headPlan(pages) {
+    const cands = []; let total = 0;
+    pages.forEach((ls, i) => ls.forEach((x, j) => {
+      const g = total++;
+      if (x.o === 2) return;
+      const md = MDHEAD.exec(x.l), line = md ? md[1].trim() : x.l;
+      const h = HEAD.exec(line) || (x.o ? HEAD_OCR.exec(line) : null);
+      if (h) cands.push({ key: i + ':' + j, j, g, h, num: h[1].split('.').map(Number), t: (h[1] + ' ' + h[2].trim()).toLowerCase() });
+    }));
+    const n = cands.length, keep = new Set();
+    cands.forEach((c, k) => { c.w = (k + 1 < n ? cands[k + 1].g : total) - c.g > 1 ? 2 : 1; });
+    if (n > 3000) cands.forEach(c => keep.add(c.key));
+    else {
+      const best = [], prev = [];
+      for (let k = 0; k < n; k++) {
+        best[k] = cands[k].w; prev[k] = -1;
+        for (let m = 0; m < k; m++) {   // при равенстве — более ранний: настоящий заголовок главы, а не её колонтитул
+          const a = cands[m].num, b = cands[k].num;
+          if (best[m] + cands[k].w > best[k] && b[0] - a[0] <= 4 && numLess(a, b)) { best[k] = best[m] + cands[k].w; prev[k] = m; }
+        }
+      }
+      let end = -1; for (let k = 0; k < n; k++) if (end < 0 || best[k] >= best[end]) end = k;
+      for (let k = end; k >= 0; k = prev[k]) keep.add(cands[k].key);
+    }
+    const kept = new Set(cands.filter(c => keep.has(c.key)).map(c => c.t)), plan = new Map();
+    for (const c of cands) plan.set(c.key, keep.has(c.key) ? c.h : c.j < 3 && kept.has(c.t) ? 'drop' : null);
+    return plan;
+  }
   function chunkDocument(doc) {
-    const pages = docLines(doc);
+    const pages = docLines(doc), plan = headPlan(pages);
     const parts = [], nums = new Map(); let cur = null, heads = 0;
     // раздел, под которым до следующей страницы нет текста (только рисунки или схемы), остаётся отдельным фрагментом без текста
     const open = (title, sub, p, parent) => {
@@ -293,27 +342,28 @@
       else if (cur && cur.title && cur.p && p > cur.p) parts.push({ ...cur, last: p - 1 });
       cur = { title, sub, lines: [], p, parent: parent || '' };
     };
-    pages.forEach((ls, i) => {
-      for (const x of ls) {
-        const l = x.l, md = x.o === 2 ? null : MDHEAD.exec(l), line = md ? md[1].trim() : l;
-        const h = x.o === 2 ? null : HEAD.exec(line) || (x.o ? HEAD_OCR.exec(line) : null);
-        if (h || md) {
-          const t = h ? h[1] + ' ' + h[2].trim() : line;
-          if (md && !h && cur && cur.md === 1 && !cur.lines.length) { cur.title += ' ' + t; cur.md = 2; heads++; continue; }   // заголовок в две строки
-          if (!(md && !h && cur && cur.md === 2 && !cur.lines.length)) {
-            // подраздел «3.1 …» помнит свой раздел «3 Настройка»
-            let parent = '';
-            if (h) { const n = h[1]; nums.set(n, t); if (n.includes('.')) parent = nums.get(n.slice(0, n.lastIndexOf('.'))) || ''; }
-            open(t, '', i + 1, parent); cur.md = h ? 0 : 1; heads++; continue;
-          }
-          // третья крупная строка подряд — уже не заголовок, а текст
+    pages.forEach((ls, i) => ls.forEach((x, j) => {
+      const pk = plan.get(i + ':' + j);
+      if (pk === 'drop') return;                                               // колонтитул главы
+      const l = x.l, md0 = x.o === 2 ? null : MDHEAD.exec(l), line = md0 ? md0[1].trim() : l;
+      const h = pk || null, md = pk === null ? null : md0;                    // номер не по порядку — пункт списка или строка таблицы
+      const app = !h && !md && pk === undefined && x.o !== 2 && isAppendix(line);
+      if (h || md || app) {
+        const t = h ? h[1] + ' ' + h[2].trim() : line;
+        if (md && !h && cur && cur.md === 1 && !cur.lines.length) { cur.title += ' ' + t; cur.md = 2; heads++; return; }   // заголовок в две строки
+        if (!(md && !h && cur && cur.md === 2 && !cur.lines.length)) {
+          // подраздел «3.1 …» помнит свой раздел «3 Настройка»
+          let parent = '';
+          if (h) { const n = h[1]; nums.set(n, t); if (n.includes('.')) parent = nums.get(n.slice(0, n.lastIndexOf('.'))) || ''; }
+          open(t, '', i + 1, parent); cur.md = h || app ? 0 : 1; heads++; return;
         }
-        const s = x.o === 2 ? null : SUB.exec(l) || (x.o ? SUB_OCR.exec(l) : null);
-        if (s) { if (!cur) open('', s[1].trim(), i + 1); else if (cur.lines.length) open(cur.title, s[1].trim(), i + 1, cur.parent); else cur.sub = s[1].trim(); }   // 【Не включается】 сразу под заголовком
-        if (!cur) open('', '', i + 1);
-        cur.lines.push({ p: i + 1, l: line, o: x.o });
+        // третья крупная строка подряд — уже не заголовок, а текст
       }
-    });
+      const s = x.o === 2 ? null : SUB.exec(l) || (x.o ? SUB_OCR.exec(l) : null);
+      if (s) { if (!cur) open('', s[1].trim(), i + 1); else if (cur.lines.length) open(cur.title, s[1].trim(), i + 1, cur.parent); else cur.sub = s[1].trim(); }   // 【Не включается】 сразу под заголовком
+      if (!cur) open('', '', i + 1);
+      cur.lines.push({ p: i + 1, l: line, o: x.o });
+    }));
     if (cur && cur.lines.length) parts.push(cur);
     else if (cur && cur.title && cur.p) parts.push({ ...cur, last: pages.length });
     const src = heads || pages.length < 2 ? parts
@@ -330,6 +380,25 @@
     return res;
   }
 
+  // Изготовитель из текста документа: «ООО «ЭРИС»», «Общество с ограниченной ответственностью «МИРАКС»». Сначала текст страниц,
+  // потом распознанный: на сканах сертификатов бывают и другие организации (испытательные центры).
+  const MAKER = /(?:^|[^\p{L}])(?:ООО|ОАО|ЗАО|ПАО|АО|НПП|НПО|НПФ|ФГУП|Общество\s+с\s+ограниченной\s+ответственностью|(?:Закрытое\s+|Открытое\s+|Публичное\s+)?[Аа]кционерное\s+общество)\s*(?:НПП|НПО|НПФ)?\s*[«"“„]\s*([^»"”“\n]{2,40})/u;
+  function makerOf(doc) {
+    for (const src of [doc.pages || [], doc.ocr || []]) for (const p of src) { const m = MAKER.exec(String(p || '')); if (m) return m[1].trim(); }
+    return '';
+  }
+  // Названия в подписи документа: слова капсом («ЭРИС», «АТОМ», «МИРАКС») или латиницей («Advant»), не короче трёх букв, которых
+  // в тексте документа нет со строчной буквы (иначе это обычное слово заголовка: «РУКОВОДСТВО», «Pressure»).
+  function namesOf(label, text) {
+    const out = new Set();
+    for (const m of String(label).matchAll(/\p{L}{3,}/gu)) {
+      const w = unify(m[0]), lw = w.toLowerCase().replace(/ё/g, 'е');
+      if (!(w === w.toUpperCase() || /^[A-Z][a-z]*$/.test(w)) || out.has(lw)) continue;
+      if (new RegExp('(^|[^\\p{L}])' + lw + '(?![\\p{L}])', 'u').test(text)) continue;
+      out.add(lw);
+    }
+    return out;
+  }
   // начало первой страницы до первого заголовка, без оглавления и номеров: обычно там производитель и модель
   function headOf(doc) {
     const out = [], first = (doc.pages && doc.pages[0]) || (doc.ocr && doc.ocr[0]) || '';
@@ -343,7 +412,7 @@
   }
 
   /* ---------- словарь синонимов по умолчанию ---------- */
-  const SYNONYMS_VERSION = 4;
+  const SYNONYMS_VERSION = 5;
   const DEFAULT_SYNONYMS = [
     'напряжение = вольтаж = вольт = V',
     'сопротивление = ом = ohm',
@@ -466,7 +535,14 @@
     'термосопротивление = ТСП = ТСМ',
     'градус = цельсий = celsius = °C',
     'зашкаливает = зашкал = выше верхнего предела = overrange',
-    'резистор = нагрузочное сопротивление = resistor'
+    'резистор = нагрузочное сопротивление = resistor',
+    '# Газоанализаторы (версия 5)',
+    'калибровка = корректировка = корректировать = откорректировать',
+    'исправность = исправен = работоспособность = работоспособен',
+    'ПНГ = поверочный нулевой газ = нулевой газ = zero gas',
+    'СЗО = светозвуковой оповещатель',
+    'НКПР = LEL = нижний концентрационный предел распространения пламени',
+    'ФИД = фотоионизационный = фотоионизационный детектор'
   ].join('\n');
 
   const NO_TEXT = '<i>Текста нет: на странице рисунки или схемы — откройте страницу.</i>';
@@ -499,10 +575,14 @@
       this.synWords = [...words].sort(); this.synKeys = keys;
     }
     build() {
-      this.chunks = [];
+      this.chunks = []; this.names = new Map();
       for (const d of this.docs.values()) {
-        // «подпись» документа: имя + начало первой страницы (там обычно производитель и модель) — ищется во всех его фрагментах
-        const label = d.name + (d.kind === 'pdf' || d.kind === 'image' ? ' ' + headOf(d) : '');
+        // «подпись» документа: имя + начало первой страницы (там обычно производитель и модель) + изготовитель, если его названия
+        // («МИРАКС») ещё нет в подписи, — ищется во всех фрагментах документа
+        let label = d.name + (d.kind === 'pdf' || d.kind === 'image' ? ' ' + headOf(d) : '');
+        const text = (d.pages || []).concat(d.ocr || []).join('\n'), maker = makerOf(d);
+        if (maker) { const have = new Set(tokenize(label).map(x => x.t)); if ([...namesOf(maker, text)].some(w => !have.has(w))) label += ' ' + maker; }
+        for (const w of namesOf(label, text)) { let s = this.names.get(w); if (!s) this.names.set(w, (s = new Set())); s.add(d.id); }
         for (const c of chunkDocument(d)) {
           c.docId = d.id; c.docName = d.name; c.label = label; c.kind = d.kind;
           c.types = sectionTypes([c.parent, c.title, c.sub].join(' '), c.ocr);
@@ -510,7 +590,7 @@
           this.chunks.push(c);
         }
       }
-      const post = new Map(), sum = [0, 0], freq = new Map(), ocrFreq = new Map();
+      const post = new Map(), sum = [0, 0], freq = new Map(), ocrFreq = new Map(), lower = new Set();
       this.lens = [[], []];
       this.chunks.forEach((c, ci) => {
         c.toks = [];
@@ -521,6 +601,8 @@
           toks.forEach((tk, pos) => {
             const terms = [tk.t], st = stem(tk.t), at = [];
             if (st !== tk.t && !STOP.has(tk.t)) terms.push(st);   // у служебных слов основа не нужна: «проводят» не должно находиться по «провод»
+            // краткое прилагательное — ещё и основой полной формы: «исправен» находится по «исправность», «неисправен» — по «неисправность»
+            if (tk.t.length >= 6 && /[бвгджзклмнпрстфхцчшщ]ен$/.test(tk.t)) terms.push(tk.t.slice(0, -2) + 'н');
             if (isNum(tk.t)) {
               const prev = toks[pos - 1], frac = prev && isNum(prev.t) && /^[.,]$/.test(txt.slice(prev.e, tk.s));
               if (/^0\d/.test(tk.t) && !frac) terms.push(tk.t.replace(/^0+(?=\d)/, ''));          // 05 = 5, но дробная часть «0,05» не трогается
@@ -528,6 +610,7 @@
               if (minusAt(txt, tk)) terms.push('минус');
             }
             if (f === 1 && tk.t.length >= 4 && /^\p{L}+$/u.test(tk.t)) { const F = c.ocr ? ocrFreq : freq; F.set(tk.t, (F.get(tk.t) || 0) + 1); }
+            if (f === 1 && c.kind !== 'note' && txt[tk.s] !== txt[tk.s].toUpperCase()) lower.add(tk.t);   // слово со строчной в тексте документа
             for (const term of terms) { let a = post.get(term); if (!a) post.set(term, (a = [])); a.push(ci, f, pos); }
             for (const [term, p] of at) post.get(term).push(ci, f, p);
           });
@@ -544,6 +627,10 @@
       // редко повторяются одинаково) — иначе в библиотеке из одних сканов опечатки не исправлялись бы
       for (const [w, n] of ocrFreq) if (n >= 2 && !freq.has(w)) freq.set(w, n);
       this.post = post; this.terms = [...post.keys()].sort(); this.freq = freq; this.words = [...freq.keys()].sort();
+      // название — не обычное слово: в тексте документов библиотеки нигде не встречается со строчной («ПРЕОБРАЗОВАТЕЛЬ» на титуле
+      // одного паспорта — не название, если в другом документе есть «преобразователь») и не стоит в словаре синонимов
+      for (const w of [...this.names.keys()]) if (lower.has(w) || this.synKeys.has(family(w))) this.names.delete(w);
+      this.nameTerms = [...this.names.keys()].sort();
       this.dirty = false;
     }
     stats() { if (this.dirty) this.build(); return { docs: this.docs.size, chunks: this.chunks.length, terms: this.terms.length }; }
@@ -668,8 +755,19 @@
       const own = g => g.own || new Set(g.alts), same = (a, b) => [...own(a)].some(x => b.alts.includes(x));
       for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length; j++)
         if (!gs[i].pseudo && !gs[j].pseudo && (same(gs[i], gs[j]) || same(gs[j], gs[i]))) par[root(j)] = root(i);
-      const concepts = new Map();   // корень → { weak, pseudo }
-      gs.forEach((g, i) => { const r = root(i), c = concepts.get(r); if (!c) concepts.set(r, { weak: !!g.weak, pseudo: !!g.pseudo }); else c.weak = c.weak && !!g.weak; });
+      // названный прибор: слово вопроса — название из подписи части документов библиотеки («эрис», «миракс»), но не всех;
+      // само слово вопроса, а не его синоним
+      const nameDocs = gs.map(g => {
+        if (g.pseudo || g.num || g.unit || g.stopKey || !g.key) return null;
+        const ids = new Set();
+        for (const a of g.own || g.alts) if (a.length >= 3) for (let i = lowerBound(this.nameTerms, a); i < this.nameTerms.length && this.nameTerms[i].startsWith(a); i++) this.names.get(this.nameTerms[i]).forEach(id => ids.add(id));
+        return ids.size && ids.size < this.docs.size ? ids : null;
+      });
+      const concepts = new Map();   // корень → { weak, pseudo, name }
+      gs.forEach((g, i) => {
+        const r = root(i), c = concepts.get(r);
+        if (!c) concepts.set(r, { weak: !!g.weak, pseudo: !!g.pseudo, name: !!nameDocs[i] }); else { c.weak = c.weak && !!g.weak; c.name = c.name && !!nameDocs[i]; }
+      });
       const hit = new Map(), score = new Map(), near = new Map(), hits = [];
       gs.forEach((g, gi) => {
         const m = new Map();   // фрагмент → [все 0, все 1, своё 0, своё 1, похожее 0, похожее 1]
@@ -720,12 +818,14 @@
       // раздел подходит к типу вопроса; вопрос без явного типа и без «как» («напряжение питания», «масса») — скорее про характеристики
       const fit = ci => { const t = this.chunks[ci].types; return want.size ? (t.some(x => want.has(x)) ? 2 : 0) : (!how && t.includes('spec') ? 1 : 0); };
       const note = ci => (this.chunks[ci].kind === 'note' ? 1 : 0);   // своя запись с объекта выше документа при равном совпадении
-      const K = [...hit.keys()].map(ci => ({ ci, main: main(ci), fit: fit(ci), title: inTitle(ci), note: note(ci), cover: cover(ci), near: near.get(ci) || 0, score: score.get(ci) }));
-      K.sort((x, y) => y.main - x.main || y.fit - x.fit || y.title - x.title || y.note - x.note || y.cover - x.cover || y.near - x.near || y.score - x.score);
+      // фрагмент документа названного прибора, где совпало и что-то кроме названия, — выше фрагментов других приборов
+      const named = ci => (nameDocs.some(s => s && s.has(this.chunks[ci].docId)) && sumOf(ci, (k, o) => (k.pseudo || k.weak || k.name ? 0 : o.w)) > 0 ? 1 : 0);
+      const K = [...hit.keys()].map(ci => ({ ci, named: named(ci), main: main(ci), fit: fit(ci), title: inTitle(ci), note: note(ci), cover: cover(ci), near: near.get(ci) || 0, score: score.get(ci) }));
+      K.sort((x, y) => y.named - x.named || y.main - x.main || y.fit - x.fit || y.title - x.title || y.note - x.note || y.cover - x.cover || y.near - x.near || y.score - x.score);
       const of = [...concepts.values()].filter(k => !k.pseudo).length;
       const results = K.slice(0, limit).map(k => {
         const ci = k.ci, marks = new Set(); hits.forEach(m => { const x = m.get(ci); if (x) { x[1].forEach(p => marks.add(p)); x[5].forEach(p => marks.add(p)); } });
-        return { chunk: this.chunks[ci], cover: words(ci), of, fit: k.fit, title: k.title, near: k.near, score: k.score, marks, snippet: this.snippet(this.chunks[ci], marks, hits, ci) };
+        return { chunk: this.chunks[ci], cover: words(ci), of, named: k.named, fit: k.fit, title: k.title, near: k.near, score: k.score, marks, snippet: this.snippet(this.chunks[ci], marks, hits, ci) };
       });
       return { groups: gs, intents: info.intents, fixes: info.fixes, total: K.length, results, ms: Date.now() - t0 };
     }

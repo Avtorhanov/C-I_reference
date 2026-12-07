@@ -384,9 +384,12 @@ async function runQueue() {
         lines = lines.map(l => ({ ...l, t: cleanOcr(l.t).trim() })).filter(l => l.t);
         doc.ocr[j.p] = lines.map(l => l.t).join('\n'); doc.ocrLines[j.p] = lines;
         if (j.kind === 'figure' && lines.length && doc.lineY && doc.lineY[j.p]) {
-          // сколько строк страницы стоит выше первой подписи картинки — после них и встаёт её текст
-          const top = Math.min(...lines.map(l => l.y0)), ys = doc.lineY[j.p], k = ys.findIndex(y => y !== null && y !== undefined && y > top);
-          (doc.ocrAt = doc.ocrAt || [])[j.p] = k < 0 ? ys.length : k;
+          // текст картинки встаёт после последней строки страницы, которая стоит выше картинки. Не «перед первой строкой ниже»:
+          // номер страницы внизу часто идёт в тексте PDF раньше заголовка («82», потом «Приложение А…»), и текст сертификата
+          // попадал бы под предыдущий раздел
+          const top = Math.min(...lines.map(l => l.y0)), ys = doc.lineY[j.p];
+          let k = 0; ys.forEach((y, n) => { if (y !== null && y !== undefined && y <= top) k = n + 1; });
+          (doc.ocrAt = doc.ocrAt || [])[j.p] = k;
         }
         Object.assign(plan, { done: true, engine: res.engine, conf: res.conf, sec: Math.round((performance.now() - t0) / 100) / 10 });
         if (res.weak) enqueue(doc.id, j.p, j.kind, 'pp');           // Tesseract прочитал неуверенно — ещё раз PP-OCRv5 в конце очереди
