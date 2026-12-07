@@ -1,9 +1,15 @@
 /* Service worker: приложение работает без интернета.
  * Оболочка приложения берётся из кэша, каталог — сначала из сети, при её отсутствии из кэша.
  * Модуль чтения PDF (pdf.js с cdnjs) кэшируется при первом открытии и дальше берётся из кэша.
+ * Распознавание (js/ocr/, js/vendor/, ~40 МБ: Tesseract и PP-OCRv5 с моделями) скачивается в кэш при установке,
+ * не задерживая её; если сеть оборвалась — докачивается при первом распознавании и дальше берётся из кэша.
  * При изменении файлов приложения увеличьте номер версии ниже.
+ * toir-v4: распознавание сканов, фото и картинок на страницах (js/ocr/), поиск по распознанному тексту.
+ * toir-v5: поиск — заголовки по порядку номеров, приложения, колонтитулы глав, название прибора в вопросе, словарь версии 5;
+ *          текст распознанной картинки встаёт после заголовка страницы.
  */
-var VERSION = 'toir-v3';
+var VERSION = 'toir-v5';
+var OCR_CACHE = 'toir-ocr-1';   // модели — в своём кэше: при обновлении приложения 40 МБ не скачиваются заново
 var SHELL = [
   './',
   'index.html',
@@ -11,10 +17,25 @@ var SHELL = [
   'css/style.css',
   'js/app.js',
   'js/search/engine.js',
+  'js/ocr/ocr.js',
+  'js/ocr/tess-worker.js',
+  'js/ocr/pp-worker.js',
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'data/catalog.json'
+];
+// Модели распознавания: тяжёлые, поэтому не мешают установке. Сборка Tesseract без SIMD (для старых телефонов)
+// скачивается только там, где она нужна.
+var OCR_FILES = [
+  'js/ocr/tesseract/tesseract-core-simd-lstm.wasm.js',
+  'js/ocr/tesseract/rus.traineddata',
+  'js/ocr/tesseract/eng.traineddata',
+  'js/ocr/ppocr/PP-OCRv5_mobile_det.onnx',
+  'js/ocr/ppocr/eslav_PP-OCRv5_mobile_rec.onnx',
+  'js/ocr/ppocr/ppocrv5_eslav_dict.txt',
+  'js/vendor/ort.wasm.min.js',
+  'js/vendor/ort-wasm-simd.wasm'
 ];
 var PDFJS = [
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
@@ -28,35 +49,41 @@ self.addEventListener('install', function (e) {
         // pdf.js — сразу, если есть сеть; иначе закэшируется при первом чтении PDF
         return Promise.all(PDFJS.map(function (u) { return c.add(u).catch(function () {}); }));
       });
-    }).then(function () { return self.skipWaiting(); })
+    }).then(function () {
+      // модели распознавания — в фоне: установка их не ждёт; уже скачанные не качаются заново
+      caches.open(OCR_CACHE).then(function (c) {
+        OCR_FILES.forEach(function (u) { c.match(u).then(function (hit) { if (!hit) c.add(u).catch(function () {}); }); });
+      });
+      return self.skipWaiting();
+    })
   );
 });
 
 self.addEventListener('activate', function (e) {
   e.waitUntil(
     caches.keys().then(function (keys) {
-      return Promise.all(keys.filter(function (k) { return k !== VERSION; }).map(function (k) { return caches.delete(k); }));
+      return Promise.all(keys.filter(function (k) { return k !== VERSION && k !== OCR_CACHE; }).map(function (k) { return caches.delete(k); }));
     }).then(function () { return self.clients.claim(); })
   );
 });
+
+function cacheFirst(e, key, name) {
+  // кэш → сеть (с сохранением в кэш)
+  e.respondWith(
+    caches.match(key || e.request, { ignoreSearch: true }).then(function (hit) {
+      return hit || fetch(e.request).then(function (res) {
+        if (res.ok) { var copy = res.clone(); caches.open(name || VERSION).then(function (c) { c.put(key || e.request, copy); }); }
+        return res;
+      });
+    })
+  );
+}
 
 self.addEventListener('fetch', function (e) {
   var url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
 
-  if (url.origin === 'https://cdnjs.cloudflare.com' && url.pathname.indexOf('/ajax/libs/pdf.js/') === 0) {
-    // pdf.js: кэш → сеть (с сохранением в кэш)
-    e.respondWith(
-      caches.match(e.request.url).then(function (hit) {
-        return hit || fetch(e.request).then(function (res) {
-          var copy = res.clone();
-          caches.open(VERSION).then(function (c) { c.put(e.request.url, copy); });
-          return res;
-        });
-      })
-    );
-    return;
-  }
+  if (url.origin === 'https://cdnjs.cloudflare.com' && url.pathname.indexOf('/ajax/libs/pdf.js/') === 0) { cacheFirst(e, e.request.url); return; }
   if (url.origin !== location.origin) return; // остальные внешние ссылки (Диск, шрифты) не трогаем
 
   if (url.pathname.endsWith('/data/catalog.json')) {
@@ -70,6 +97,9 @@ self.addEventListener('fetch', function (e) {
     );
     return;
   }
+
+  // Модели распознавания: кэш → сеть с сохранением (докачка после оборванной установки)
+  if (/\/js\/ocr\/(tesseract|ppocr)\/|\/js\/vendor\//.test(url.pathname)) { cacheFirst(e, null, OCR_CACHE); return; }
 
   // Остальное: кэш → сеть
   e.respondWith(
