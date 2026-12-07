@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Проверка доступа к файлам · ТОиР-справочник</title>
+<meta name="theme-color" content="#07101b">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+/* Тестовая страница: может ли приложение читать файлы прямо из памяти телефона,
+   не копируя их к себе, и помнит ли оно доступ после перезапуска.
+   Тема как у poisk.html (тёмно-синяя, Tag list). */
+:root{color-scheme:dark;--bg:#07101b;--card:#111a27;--line:#26394f;--btn:#172435;--acc:#67a8ff;--soft:#172d48;--ink:#edf4ff;--dim:#aab8cc;--amber:#f0a24a;--green:#72dca0;--err:#ff867c}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:20px max(4vw,16px) 48px}
+h1{font-size:21px;margin:0 0 4px}
+h2{font-size:17px;margin:0 0 10px}
+p{margin:0 0 10px}
+.dim{color:var(--dim);font-size:14px}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:14px 0}
+ol{margin:0;padding-left:22px}
+li{margin:4px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--btn);color:var(--ink);cursor:pointer}
+button.main{background:var(--soft);border-color:var(--acc);color:var(--acc)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.flag{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
+.flag:last-child{border-bottom:0}
+.ok{color:var(--green)}.no{color:var(--err)}.mid{color:var(--amber)}
+.item{border-top:1px solid var(--line);padding:12px 0}
+.item:first-child{border-top:0;padding-top:0}
+.item .name{font-weight:600;word-break:break-word}
+.item .st{margin-top:4px;font-size:15px}
+.item .row{margin-top:8px}
+.item button{min-height:40px;font-size:14px}
+.empty{color:var(--dim);font-size:15px}
+#log{max-height:320px;overflow:auto;white-space:pre-wrap;word-break:break-word;margin:0}
+.note{background:#2a1f10;border:1px solid #5a4020;border-radius:12px;padding:10px 12px;font-size:15px}
+textarea{width:100%;min-height:120px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Проверка доступа к файлам</h1>
+  <p class="dim">Может ли справочник брать PDF прямо из памяти телефона, без копии внутри приложения, и помнит ли он доступ после перезапуска. Сами файлы страница не копирует: хранит только «ссылку» на них.</p>
+
+  <div class="card">
+    <h2>Что сделать</h2>
+    <ol>
+      <li>Нажми «Выбрать файлы» и отметь 2–3 PDF из «Загрузок» или другой папки. Можно ещё «Выбрать папку».</li>
+      <li>Нажми «Проверить все» — должно быть «читается».</li>
+      <li>Полностью закрой Chrome (смахни из недавних) и открой эту страницу снова.</li>
+      <li>Нажми «Проверить все» ещё раз. <b>Главное:</b> читается ли без вопроса или пишет «нужно разрешение».</li>
+      <li>Если просит разрешение — нажми «Открыть» у файла и посмотри, что спросит телефон.</li>
+      <li>Переименуй или перемести один файл в «Файлах» и снова «Проверить все».</li>
+      <li>Нажми «Скопировать отчёт» и пришли его в чат.</li>
+    </ol>
+    <p class="dim" style="margin-top:8px">Лучше проверить два раза: в обычной вкладке Chrome и в установленном на экран приложении.</p>
+  </div>
+
+  <div class="card">
+    <h2>Что умеет этот браузер</h2>
+    <div id="flags"></div>
+    <p id="nofs" class="note" hidden style="margin-top:10px">Этот браузер не даёт приложению «ссылку» на файл в памяти телефона (так на iPhone и в Firefox). Здесь возможна только копия файла внутри приложения или повторный выбор файла при открытии.</p>
+  </div>
+
+  <div class="card">
+    <h2>Файлы и папки</h2>
+    <div class="row" style="margin-top:0">
+      <button class="main" id="bFiles">Выбрать файлы</button>
+      <button id="bDir">Выбрать папку</button>
+      <button id="bCheck">Проверить все</button>
+    </div>
+    <div id="list" style="margin-top:14px"></div>
+  </div>
+
+  <div class="card">
+    <h2>Журнал</h2>
+    <p class="dim">Хранится на телефоне, переживает перезапуск — по нему видно, что было до и после.</p>
+    <pre id="log" class="mono"></pre>
+    <div class="row">
+      <button class="main" id="bReport">Скопировать отчёт</button>
+      <button id="bClear">Очистить всё</button>
+    </div>
+    <textarea id="reportBox" class="mono" hidden readonly></textarea>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var DB_NAME = 'toir-proverka-fajlov', DB_VER = 1;
+  var HASH_BYTES = 1024 * 1024; // отпечаток: первые 1 МБ файла
+  var hasOpen = 'showOpenFilePicker' in window;
+  var hasDir = 'showDirectoryPicker' in window;
+  var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  var db;
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function now() { var d = new Date(); function p(n) { return (n < 10 ? '0' : '') + n; } return p(d.getDate()) + '.' + p(d.getMonth() + 1) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); }
+  function mb(n) { return (n / 1048576).toFixed(n < 1048576 ? 2 : 1) + ' МБ'; }
+
+  // ---------- IndexedDB ----------
+  function openDb() {
+    return new Promise(function (res, rej) {
+      var r = indexedDB.open(DB_NAME, DB_VER);
+      r.onupgradeneeded = function () {
+        var d = r.result;
+        if (!d.objectStoreNames.contains('items')) d.createObjectStore('items', { keyPath: 'id', autoIncrement: true });
+        if (!d.objectStoreNames.contains('log')) d.createObjectStore('log', { keyPath: 'id', autoIncrement: true });
+      };
+      r.onsuccess = function () { res(r.result); };
+      r.onerror = function () { rej(r.error); };
+    });
+  }
+  function tx(store, mode, fn) {
+    return new Promise(function (res, rej) {
+      var t = db.transaction(store, mode), s = t.objectStore(store), out;
+      var r = fn(s);
+      if (r) r.onsuccess = function () { out = r.result; };
+      t.oncomplete = function () { res(out); };
+      t.onerror = function () { rej(t.error); };
+      t.onabort = function () { rej(t.error); };
+    });
+  }
+  function all(store) { return tx(store, 'readonly', function (s) { return s.getAll(); }); }
+  function put(store, v) { return tx(store, 'readwrite', function (s) { return s.put(v); }); }
+  function del(store, k) { return tx(store, 'readwrite', function (s) { return s.delete(k); }); }
+  function clear(store) { return tx(store, 'readwrite', function (s) { return s.clear(); }); }
+
+  // ---------- журнал ----------
+  function log(text) {
+    var line = now() + '  ' + text;
+    var pre = $('log');
+    pre.textContent += (pre.textContent ? '\n' : '') + line;
+    pre.scrollTop = pre.scrollHeight;
+    if (db) put('log', { t: line }).catch(function () {});
+  }
+
+  // ---------- отпечаток файла ----------
+  function fingerprint(file) {
+    var part = file.slice(0, HASH_BYTES);
+    return part.arrayBuffer().then(function (buf) {
+      var head = '';
+      var u8 = new Uint8Array(buf, 0, Math.min(5, buf.byteLength));
+      for (var i = 0; i < u8.length; i++) head += String.fromCharCode(u8[i]);
+      if (!(window.crypto && crypto.subtle)) return { hash: null, head: head };
+      return crypto.subtle.digest('SHA-256', buf).then(function (h) {
+        var a = new Uint8Array(h), s = '';
+        for (var j = 0; j < 8; j++) s += (a[j] < 16 ? '0' : '') + a[j].toString(16);
+        return { hash: s, head: head };
+      });
+    });
+  }
+
+  // ---------- возможности браузера ----------
+  function renderFlags(persisted, est) {
+    var box = $('flags'); box.textContent = '';
+    function flag(label, val, cls) {
+      var r = el('div', 'flag'); r.appendChild(el('span', null, label)); r.appendChild(el('b', cls, val)); box.appendChild(r);
+    }
+    flag('Ссылка на файл (showOpenFilePicker)', hasOpen ? 'есть' : 'нет', hasOpen ? 'ok' : 'no');
+    flag('Ссылка на папку (showDirectoryPicker)', hasDir ? 'есть' : 'нет', hasDir ? 'ok' : 'no');
+    flag('Защищённое соединение (https)', window.isSecureContext ? 'да' : 'нет', window.isSecureContext ? 'ok' : 'no');
+    flag('Запущено как приложение с экрана', standalone ? 'да' : 'нет, вкладка браузера', standalone ? 'ok' : 'mid');
+    flag('Хранилище не чистится само (persist)', persisted == null ? 'неизвестно' : (persisted ? 'да' : 'нет'), persisted ? 'ok' : 'mid');
+    if (est && est.quota) flag('Занято / доступно приложению', mb(est.usage || 0) + ' / ' + mb(est.quota), 'mono');
+    $('nofs').hidden = hasOpen;
+    $('bFiles').disabled = !hasOpen;
+    $('bDir').disabled = !hasDir;
+  }
+
+  // ---------- список ----------
+  var statusById = {};
+
+  function render(items) {
+    var box = $('list'); box.textContent = '';
+    if (!items.length) { box.appendChild(el('p', 'empty', 'Пока ничего не выбрано.')); return; }
+    items.forEach(function (it) {
+      var row = el('div', 'item');
+      row.appendChild(el('div', 'name', (it.kind === 'dir' ? '📁 ' : '📄 ') + it.name));
+      var meta = it.kind === 'dir'
+        ? 'Папка · добавлена ' + it.added
+        : mb(it.size) + ' · добавлен ' + it.added + (it.hash ? ' · отпечаток ' + it.hash : '');
+      row.appendChild(el('div', 'dim mono', meta));
+      var st = statusById[it.id];
+      var s = el('div', 'st ' + (st ? st.cls : 'dim'), st ? st.text : 'не проверялся после открытия страницы');
+      row.appendChild(s);
+      var btns = el('div', 'row');
+      var bOpen = el('button', null, it.kind === 'dir' ? 'Открыть папку' : 'Открыть');
+      bOpen.onclick = function () { openItem(it, true); };
+      var bDel = el('button', null, 'Убрать');
+      bDel.onclick = function () { del('items', it.id).then(function () { log('Убран из проверки: ' + it.name); refresh(); }); };
+      btns.appendChild(bOpen); btns.appendChild(bDel);
+      row.appendChild(btns);
+      box.appendChild(row);
+    });
+  }
+  function refresh() { return all('items').then(render); }
+
+  function setStatus(it, cls, text) {
+    statusById[it.id] = { cls: cls, text: text };
+    log(it.name + ': ' + text);
+  }
+
+  // ---------- проверка одного файла/папки ----------
+  // ask=false: только смотрим, есть ли доступ (без вопросов пользователю)
+  // ask=true: если доступа нет — просим разрешение (нужно нажатие кнопки)
+  function openItem(it, ask) {
+    var h = it.handle;
+    if (!h || !h.queryPermission) { setStatus(it, 'no', 'ссылка не сохранилась'); return refresh(); }
+    return h.queryPermission({ mode: 'read' }).then(function (p) {
+      if (p === 'granted') return p;
+      if (!ask) return p;
+      return h.requestPermission({ mode: 'read' }).then(function (p2) {
+        log(it.name + ': спросили разрешение → ' + (p2 === 'granted' ? 'разрешено' : p2 === 'denied' ? 'запрещено' : p2));
+        return p2;
+      });
+    }).then(function (p) {
+      if (p !== 'granted') {
+        setStatus(it, 'mid', p === 'denied' ? 'доступ запрещён' : 'нужно разрешение (нажми «Открыть»)');
+        return;
+      }
+      return it.kind === 'dir' ? readDir(it) : readFile(it);
+    }).catch(function (e) {
+      var name = e && e.name;
+      if (name === 'NotFoundError') setStatus(it, 'no', 'файл не найден — удалён, переименован или перемещён');
+      else if (name === 'NotAllowedError' || name === 'SecurityError') setStatus(it, 'mid', 'разрешение нужно спрашивать нажатием кнопки «Открыть»');
+      else setStatus(it, 'no', 'ошибка: ' + (name || '') + ' ' + (e && e.message || e));
+    }).then(refresh);
+  }
+
+  function readFile(it) {
+    var t0 = performance.now();
+    return it.handle.getFile().then(function (f) {
+      return fingerprint(f).then(function (fp) {
+        var ms = Math.round(performance.now() - t0);
+        var same = fp.hash && it.hash ? fp.hash === it.hash : null;
+        var changed = f.size !== it.size || f.lastModified !== it.lastModified;
+        var text = 'читается без копии · ' + mb(f.size) + ' за ' + ms + ' мс · начало «' + fp.head.replace(/[^\x20-\x7e]/g, '·') + '»';
+        if (same === false || (same === null && changed)) text += ' · файл ИЗМЕНИЛСЯ с момента выбора';
+        else if (same) text += ' · тот же файл';
+        if (f.name !== it.name) text += ' · имя теперь «' + f.name + '»';
+        setStatus(it, same === false ? 'mid' : 'ok', text);
+      });
+    });
+  }
+
+  function readDir(it) {
+    var t0 = performance.now(), files = 0, pdf = 0, dirs = 0, LIMIT = 2000;
+    function walk(dir, depth) {
+      var it2 = dir.values(), chain = Promise.resolve();
+      function next() {
+        if (files >= LIMIT) return Promise.resolve();
+        return it2.next().then(function (r) {
+          if (r.done) return;
+          var e = r.value;
+          if (e.kind === 'file') { files++; if (/\.pdf$/i.test(e.name)) pdf++; return next(); }
+          dirs++;
+          return (depth < 3 ? walk(e, depth + 1) : Promise.resolve()).then(next);
+        });
+      }
+      return chain.then(next);
+    }
+    return walk(it.handle, 0).then(function () {
+      var ms = Math.round(performance.now() - t0);
+      setStatus(it, 'ok', 'папка читается · файлов ' + files + (files >= LIMIT ? '+' : '') + ', из них PDF ' + pdf + ', вложенных папок ' + dirs + ' · ' + ms + ' мс');
+    });
+  }
+
+  // ---------- выбор ----------
+  function pickFiles() {
+    window.showOpenFilePicker({
+      multiple: true,
+      types: [{ description: 'Документы', accept: { 'application/pdf': ['.pdf'], 'text/plain': ['.txt'], 'image/*': ['.jpg', '.jpeg', '.png', '.webp'] } }],
+      excludeAcceptAllOption: false
+    }).then(function (handles) {
+      return handles.reduce(function (p, h) {
+        return p.then(function () {
+          return h.getFile().then(function (f) {
+            return fingerprint(f).then(function (fp) {
+              return put('items', { kind: 'file', name: f.name, size: f.size, lastModified: f.lastModified, hash: fp.hash, added: now(), handle: h });
+            }).then(function () { log('Выбран файл: ' + f.name + ' (' + mb(f.size) + ')'); });
+          });
+        });
+      }, Promise.resolve());
+    }).then(refresh).catch(function (e) {
+      if (e && e.name === 'AbortError') return;
+      log('Выбор файлов: ошибка ' + (e && e.name) + ' ' + (e && e.message || e));
+    });
+  }
+
+  function pickDir() {
+    window.showDirectoryPicker({ mode: 'read' }).then(function (h) {
+      return put('items', { kind: 'dir', name: h.name, added: now(), handle: h }).then(function () { log('Выбрана папка: ' + h.name); });
+    }).then(refresh).catch(function (e) {
+      if (e && e.name === 'AbortError') return;
+      log('Выбор папки: ошибка ' + (e && e.name) + ' ' + (e && e.message || e));
+    });
+  }
+
+  function checkAll() {
+    all('items').then(function (items) {
+      if (!items.length) { log('Проверять нечего — сначала выбери файлы.'); return; }
+      log('— Проверка всех без вопросов (' + items.length + ') —');
+      return items.reduce(function (p, it) { return p.then(function () { return openItem(it, false); }); }, Promise.resolve());
+    });
+  }
+
+  // ---------- отчёт ----------
+  function report() {
+    return all('items').then(function (items) {
+      var lines = [];
+      lines.push('Отчёт: проверка доступа к файлам · ' + now());
+      lines.push('Браузер: ' + navigator.userAgent);
+      lines.push('Как запущено: ' + (standalone ? 'приложение с экрана' : 'вкладка браузера'));
+      lines.push('showOpenFilePicker: ' + (hasOpen ? 'есть' : 'нет') + ' · showDirectoryPicker: ' + (hasDir ? 'есть' : 'нет') + ' · https: ' + (window.isSecureContext ? 'да' : 'нет'));
+      lines.push('');
+      lines.push('Файлы и папки:');
+      items.forEach(function (it) {
+        var st = statusById[it.id];
+        lines.push('- ' + it.name + (it.kind === 'file' ? ' (' + mb(it.size) + ')' : ' [папка]') + ': ' + (st ? st.text : 'не проверялся в этот запуск'));
+      });
+      lines.push('');
+      lines.push('Журнал:');
+      lines.push($('log').textContent);
+      return lines.join('\n');
+    }).then(function (text) {
+      var box = $('reportBox');
+      box.value = text;
+      function fallback() { box.hidden = false; box.focus(); box.select(); log('Отчёт выделен в поле ниже — скопируй вручную.'); }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { log('Отчёт скопирован — вставь его в чат.'); }, fallback);
+      } else fallback();
+    });
+  }
+
+  function clearAll() {
+    Promise.all([clear('items'), clear('log')]).then(function () {
+      statusById = {}; $('log').textContent = ''; $('reportBox').hidden = true;
+      log('Всё очищено.'); refresh();
+    });
+  }
+
+  // ---------- старт ----------
+  $('bFiles').onclick = pickFiles;
+  $('bDir').onclick = pickDir;
+  $('bCheck').onclick = checkAll;
+  $('bReport').onclick = report;
+  $('bClear').onclick = clearAll;
+
+  var sp = navigator.storage;
+  Promise.all([
+    sp && sp.persisted ? sp.persisted().catch(function () { return null; }) : null,
+    sp && sp.estimate ? sp.estimate().catch(function () { return null; }) : null
+  ]).then(function (r) { renderFlags(r[0], r[1]); });
+
+  openDb().then(function (d) {
+    db = d;
+    return all('log');
+  }).then(function (rows) {
+    $('log').textContent = rows.map(function (r) { return r.t; }).join('\n');
+    log('Страница открыта (' + (standalone ? 'приложение с экрана' : 'вкладка браузера') + ')');
+    return refresh();
+  }).catch(function (e) {
+    $('log').textContent = 'Не открылось хранилище браузера: ' + (e && e.message || e);
+  });
+})();
+</script>
+</body>
+</html>
