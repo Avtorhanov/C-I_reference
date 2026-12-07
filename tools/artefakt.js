@@ -18,7 +18,11 @@ function cut(from, to, all) {
   if (!html.includes(from)) throw new Error('В poisk.html не найдено: ' + from.slice(0, 80));
   html = all ? html.split(from).join(to) : html.replace(from, () => to);
 }
-cut('<title>Поиск по файлам · ТОиР-справочник</title>', '<title>Офлайн-поиск ТОиР</title>');
+// claude:search — описание страницы для поиска по артефактам Claude
+cut('<title>Поиск по файлам · ТОиР-справочник</title>', '<title>Офлайн-поиск ТОиР</title>\n' +
+  '<meta name="claude:search" content="Офлайн-поиск по своим документам КИПиА и ТОиР: паспортам, руководствам по эксплуатации и заметкам с объекта. ' +
+  'Добавляете PDF, TXT и заметки, спрашиваете своими словами и получаете нужный фрагмент с подсветкой, разделом и страницей. ' +
+  'Тёмная страница, всё хранится в браузере. Похоже на поиск по библиотеке документов или справочник техника.">');
 for (const line of [
   '<meta name="theme-color" content="#07101b">\n',
   '<link rel="manifest" href="manifest.webmanifest">\n',
