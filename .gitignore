@@ -1,0 +1,6 @@
+artefakt.html
+node_modules/
+*.log
+.DS_Store
+vygruzka*.json
+biblioteka*.json
