@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Tag list — карточка тега</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#07101b}
+.m{font-family:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace}
+.i{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;display:block}
+button{font:inherit;color:inherit;cursor:pointer}input,textarea{font:inherit;color:inherit}
+a{color:#67a8ff;text-decoration:none}a:hover{color:#a9ccff}
+@keyframes grow{from{clip-path:inset(0 0 0 84% round 9px)}to{clip-path:inset(0 0 0 0 round 9px)}}
+@keyframes ring{0%{box-shadow:0 0 0 0 rgba(103,168,255,.55)}70%{box-shadow:0 0 0 7px rgba(103,168,255,0)}100%{box-shadow:0 0 0 0 rgba(103,168,255,0)}}
+@keyframes drain{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+</style>
+</helmet>
+<div style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:#07101b;color:#edf4ff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:16.5px;padding:14px 12px 0">
+<header style="padding:4px 0 7px;border-bottom:1px solid rgba(255,255,255,.055)">
+<div style="display:flex;align-items:center;gap:8px;margin:5px 0 2px">
+<h1 style="flex:1;min-width:0;margin:0;font-size:21.5px;font-weight:800;letter-spacing:-.45px;line-height:1.15">Tag list</h1>
+<button aria-label="Разделы: Тэги" style="box-sizing:border-box;width:40px;height:40px;padding:0;border:1px solid #26394f;border-radius:12px;background:#111a27;color:#a9ccff;font-size:11.5px;font-weight:800">Т</button>
+<button aria-label="Язык: русский" style="box-sizing:border-box;width:40px;height:40px;padding:0;border:1px solid #26394f;border-radius:12px;background:#111a27;color:#a9ccff;font-size:12.5px;font-weight:800;letter-spacing:.06em">RU</button>
+<button aria-label="Тема" style="box-sizing:border-box;width:40px;height:40px;padding:0;border:1px solid #26394f;border-radius:12px;background:#111a27;color:#edf4ff;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:20px;height:20px"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></button>
+</div>
+<div style="display:flex;align-items:center;gap:6px;min-height:28px;margin:9px 0 2px;font-size:12px;color:#aab8cc">
+<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Обход 02.12 · 16:18</span>
+<button aria-label="Показать панель" style="width:28px;height:28px;padding:0;border:0;border-radius:50%;background:transparent;color:#aab8cc;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:18px;height:18px"><path d="m5 9 7 7 7-7"/></svg></button>
+<button style="display:inline-flex;align-items:center;gap:5px;min-height:26px;padding:3px 10px 3px 4px;border:1px solid #2f5a8f;border-radius:999px;background:#172d48;color:#a9ccff;font-size:12.5px;font-weight:700;white-space:nowrap"><span style="display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:#67a8ff;color:#07101b"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:13px;height:13px;stroke-width:2.6"><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6"/><circle cx="12" cy="17.6" r="1" fill="currentColor" stroke="none"/></svg></span>Как это работает</button>
+</div>
+</header>
+
+<section style="margin:8px 0;padding:9px 11px;background:#111a27;border:1px solid #26394f;border-radius:13px;box-shadow:0 3px 12px rgba(0,0,0,.24)">
+<div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+<div><span style="display:block;margin-bottom:3px;color:#aab8cc;font-size:11px;font-weight:750;letter-spacing:.09em;text-transform:uppercase">Установка 2131</span><span style="font-size:14px;font-weight:750">12 из 28 выполнено</span></div>
+<span class="m" style="color:#a9ccff;font-size:18px;font-weight:600;letter-spacing:-.4px">43 %</span>
+</div>
+<div style="height:6px;margin:7px 0 6px;background:#1b2a3e;border-radius:999px;overflow:hidden"><div style="width:43%;height:100%;background:#67a8ff;border-radius:999px"></div></div>
+<div style="display:flex;justify-content:space-between;gap:10px;color:#aab8cc;font-size:12px"><span>С заданием: 9</span><span>Невыполненные: 16</span></div>
+</section>
+
+<div style="display:grid;gap:6px">
+
+<div style="display:flex;align-items:center;gap:8px;min-height:50px;box-sizing:border-box;padding:4px 48px 4px 9px;position:relative;background:#172d48;border:1px solid #345176;border-radius:12px">
+<button aria-label="Снять отметку 2131-PT-101" style="width:44px;height:44px;flex:0 0 44px;box-sizing:border-box;padding:0;border-radius:9px;border:2px solid #67a8ff;background:#67a8ff;color:#fff;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:20px;height:20px;stroke-width:2.4"><path d="m6 12.5 4 4 8-9"/></svg></button>
+<div style="flex:1;min-width:0"><div style="font-weight:700;letter-spacing:.1px;color:#aab8cc;text-decoration:line-through">2131-PT-101</div><div style="display:flex;align-items:center;gap:7px;margin-top:5px"><button aria-label="Задание" style="padding:2px 8px 2px 0;border:0;background:transparent;color:#aab8cc;opacity:.72;line-height:0"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v1.5M10 16.8l4.6-4.6 1.6 1.6-4.6 4.6H10z"/></svg></button></div></div>
+<button aria-label="Изменить 2131-PT-101" style="position:absolute;right:7px;top:50%;transform:translateY(-50%);width:30px;height:30px;box-sizing:border-box;padding:0;border:1px solid #26394f;border-radius:9px;background:#172435;color:#edf4ff;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 7.5 3 3"/></svg></button>
+</div>
+
+<div style="display:flex;align-items:center;gap:8px;box-sizing:border-box;padding:4px 48px 4px 9px;position:relative;background:#111a27;border:1px solid #26394f;border-radius:12px;box-shadow:0 2px 7px rgba(31,49,76,.055)">
+<button aria-label="Отметить 2131-PT-102" style="width:44px;height:44px;flex:0 0 44px;box-sizing:border-box;padding:0;border-radius:9px;border:2px solid #aab8cc;background:#172435"></button>
+<div style="flex:1;min-width:0">
+<div style="font-weight:700;letter-spacing:.1px">2131-PT-102</div>
+<div style="display:flex;align-items:center;gap:7px;margin-top:5px"><button aria-label="Свернуть задание" aria-expanded="true" style="padding:2px 8px 2px 0;border:0;background:transparent;color:#67a8ff;line-height:0"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v1.5M9 13l2.2 2.2 4.3-4.4"/></svg></button></div>
+<div style="margin-top:6px">
+<textarea aria-label="Задание 2131-PT-102" defaultValue="Дрейф нуля: при сброшенном давлении показывает не ноль. Продул импульсные линии, выставил ноль — норма." style="display:block;width:100%;height:101px;box-sizing:border-box;resize:none;border:1px solid #26394f;border-radius:10px;padding:9px 10px;background:#111a27;color:#edf4ff;font-size:15px;line-height:1.35;outline:none"></textarea>
+
+<sc-if value="{{ idle }}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;align-items:center;gap:6px;margin-top:6px;padding:0 6px 6px">
+<button aria-label="Фото 1" style="width:32px;height:32px;flex:0 0 32px;box-sizing:border-box;padding:0;border:1px solid #26394f;border-radius:8px;background:#111a27;color:#67a8ff;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:18px;height:18px"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 16-4.5-4.5L7 19"/></svg></button>
+<button aria-label="Фото 2" style="width:32px;height:32px;flex:0 0 32px;box-sizing:border-box;padding:0;border:1px solid #26394f;border-radius:8px;background:#111a27;color:#67a8ff;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:18px;height:18px"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 16-4.5-4.5L7 19"/></svg></button>
+<button aria-label="Добавить фото" style="width:32px;height:32px;flex:0 0 32px;box-sizing:border-box;padding:0;border:1px dashed #26394f;border-radius:8px;background:transparent;color:#aab8cc;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:15px;height:15px"><path d="M12 5v14M5 12h14"/></svg></button>
+<button aria-label="Камера" style="width:32px;height:32px;flex:0 0 32px;box-sizing:border-box;padding:0;border:1px solid #67a8ff;border-radius:8px;background:transparent;color:#67a8ff;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:18px;height:18px"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.3l1.5-2h5.4l1.5 2h2.3A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.5" r="3.3"/></svg></button>
+<span class="m" style="margin-left:2px;color:#aab8cc;font-size:11.5px">2/5</span>
+<button onClick="{{ arm }}" aria-label="Добавить в справочник" style="margin:-6px -6px -6px auto;width:44px;height:44px;flex:0 0 44px;padding:0;border:0;background:transparent;display:grid;place-items:center">
+<span style="position:relative;width:32px;height:32px;box-sizing:border-box;display:grid;place-items:center;border:1px solid #2f5a8f;border-radius:8px;background:#172d48;color:#a9ccff"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:19px;height:19px"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v14.5H7.5A2.5 2.5 0 0 0 5 20z"/><path d="M5 20a1.5 1.5 0 0 0 1.5 1.5H19v-4"/><path d="M12 6.8v6.4M8.8 10h6.4"/></svg><sc-if value="{{ isNew }}" hint-placeholder-val="{{ true }}"><span style="position:absolute;top:-4px;right:-4px;width:8px;height:8px;border-radius:50%;background:#67a8ff;box-shadow:0 0 0 2px #111a27"></span></sc-if></span>
+</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ armed }}" hint-placeholder-val="{{ false }}">
+<div style="margin-top:6px;padding:0 6px 6px">
+<div style="border-radius:9px;animation:ring 1.5s ease-out .25s infinite">
+<a href="Add.dc.html" aria-label="Добавить в справочник — открыть справочник" style="position:relative;display:flex;align-items:center;gap:7px;height:32px;box-sizing:border-box;padding:0 10px;border-radius:9px;background:#67a8ff;color:#07101b;font-size:13px;font-weight:800;white-space:nowrap;overflow:hidden;animation:grow .24s cubic-bezier(.2,.8,.2,1) both"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:18px;height:18px"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v14.5H7.5A2.5 2.5 0 0 0 5 20z"/><path d="M5 20a1.5 1.5 0 0 0 1.5 1.5H19v-4"/><path d="M12 6.8v6.4M8.8 10h6.4"/></svg><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">Добавить в справочник?</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px;stroke-width:2.2"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span style="position:absolute;left:10px;right:10px;bottom:3px;height:2px;border-radius:2px;background:rgba(7,16,27,.22)"><span style="display:block;height:100%;border-radius:2px;background:#07101b;transform-origin:left;animation:drain 3s linear both"></span></span></a>
+</div>
+</div>
+</sc-if>
+</div>
+</div>
+<button aria-label="Изменить 2131-PT-102" style="position:absolute;right:7px;top:50%;transform:translateY(-50%);width:30px;height:30px;box-sizing:border-box;padding:0;border:1px solid #26394f;border-radius:9px;background:#172435;color:#edf4ff;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 7.5 3 3"/></svg></button>
+</div>
+
+<div style="display:flex;align-items:center;gap:8px;min-height:50px;box-sizing:border-box;padding:4px 48px 4px 9px;position:relative;background:#111a27;border:1px solid #26394f;border-radius:12px;box-shadow:0 2px 7px rgba(31,49,76,.055)">
+<button aria-label="Отметить 2131-FT-205" style="width:44px;height:44px;flex:0 0 44px;box-sizing:border-box;padding:0;border-radius:9px;border:2px solid #aab8cc;background:#172435"></button>
+<div style="flex:1;min-width:0"><div style="font-weight:700;letter-spacing:.1px">2131-FT-205</div><div style="display:flex;align-items:center;gap:7px;margin-top:5px"><button aria-label="Задание" style="padding:2px 8px 2px 0;border:0;background:transparent;color:#67a8ff;line-height:0"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v1.5M9 13l2.2 2.2 4.3-4.4"/></svg></button><span style="display:inline-flex;gap:3px;margin-left:-5px;color:#67a8ff"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 16-4.5-4.5L7 19"/></svg></span></div></div>
+<button aria-label="Изменить 2131-FT-205" style="position:absolute;right:7px;top:50%;transform:translateY(-50%);width:30px;height:30px;box-sizing:border-box;padding:0;border:1px solid #26394f;border-radius:9px;background:#172435;color:#edf4ff;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 7.5 3 3"/></svg></button>
+</div>
+
+<div style="display:flex;align-items:center;gap:8px;min-height:50px;box-sizing:border-box;padding:4px 48px 4px 9px;position:relative;background:#111a27;border:1px solid #26394f;border-radius:12px;box-shadow:0 2px 7px rgba(31,49,76,.055)">
+<button aria-label="Отметить 2131-LT-310" style="width:44px;height:44px;flex:0 0 44px;box-sizing:border-box;padding:0;border-radius:9px;border:2px solid #aab8cc;background:#172435"></button>
+<div style="flex:1;min-width:0"><div style="font-weight:700;letter-spacing:.1px">2131-LT-310</div><div style="display:flex;align-items:center;gap:7px;margin-top:5px"><button aria-label="Задание" style="padding:2px 8px 2px 0;border:0;background:transparent;color:#aab8cc;opacity:.72;line-height:0"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v1.5M10 16.8l4.6-4.6 1.6 1.6-4.6 4.6H10z"/></svg></button></div></div>
+<button aria-label="Изменить 2131-LT-310" style="position:absolute;right:7px;top:50%;transform:translateY(-50%);width:30px;height:30px;box-sizing:border-box;padding:0;border:1px solid #26394f;border-radius:9px;background:#172435;color:#edf4ff;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 7.5 3 3"/></svg></button>
+</div>
+
+<div style="display:flex;align-items:center;gap:8px;min-height:50px;box-sizing:border-box;padding:4px 48px 4px 9px;position:relative;background:#172d48;border:1px solid #345176;border-radius:12px">
+<button aria-label="Снять отметку 2131-TT-434" style="width:44px;height:44px;flex:0 0 44px;box-sizing:border-box;padding:0;border-radius:9px;border:2px solid #67a8ff;background:#67a8ff;color:#fff;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:20px;height:20px;stroke-width:2.4"><path d="m6 12.5 4 4 8-9"/></svg></button>
+<div style="flex:1;min-width:0"><div style="font-weight:700;letter-spacing:.1px;color:#aab8cc;text-decoration:line-through">2131-TT-434</div><div style="display:flex;align-items:center;gap:7px;margin-top:5px"><button aria-label="Задание" style="padding:2px 8px 2px 0;border:0;background:transparent;color:#67a8ff;line-height:0"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v1.5M9 13l2.2 2.2 4.3-4.4"/></svg></button></div></div>
+<button aria-label="Изменить 2131-TT-434" style="position:absolute;right:7px;top:50%;transform:translateY(-50%);width:30px;height:30px;box-sizing:border-box;padding:0;border:1px solid #26394f;border-radius:9px;background:#172435;color:#edf4ff;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 7.5 3 3"/></svg></button>
+</div>
+
+<div style="display:flex;align-items:center;gap:8px;min-height:50px;box-sizing:border-box;padding:4px 48px 4px 9px;position:relative;background:#111a27;border:1px solid #26394f;border-radius:12px;box-shadow:0 2px 7px rgba(31,49,76,.055)">
+<button aria-label="Отметить 2131-PDT-118" style="width:44px;height:44px;flex:0 0 44px;box-sizing:border-box;padding:0;border-radius:9px;border:2px solid #aab8cc;background:#172435"></button>
+<div style="flex:1;min-width:0"><div style="font-weight:700;letter-spacing:.1px">2131-PDT-118</div><div style="display:flex;align-items:center;gap:7px;margin-top:5px"><button aria-label="Задание" style="padding:2px 8px 2px 0;border:0;background:transparent;color:#67a8ff;line-height:0"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v1.5M9 13l2.2 2.2 4.3-4.4"/></svg></button><span style="display:inline-flex;gap:3px;margin-left:-5px;color:#67a8ff"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 16-4.5-4.5L7 19"/></svg><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 16-4.5-4.5L7 19"/></svg></span></div></div>
+<button aria-label="Изменить 2131-PDT-118" style="position:absolute;right:7px;top:50%;transform:translateY(-50%);width:30px;height:30px;box-sizing:border-box;padding:0;border:1px solid #26394f;border-radius:9px;background:#172435;color:#edf4ff;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 7.5 3 3"/></svg></button>
+</div>
+
+<div style="display:flex;align-items:center;gap:8px;min-height:50px;box-sizing:border-box;padding:4px 48px 4px 9px;position:relative;background:#111a27;border:1px solid #26394f;border-radius:12px;box-shadow:0 2px 7px rgba(31,49,76,.055)">
+<button aria-label="Отметить 2131-PT-119" style="width:44px;height:44px;flex:0 0 44px;box-sizing:border-box;padding:0;border-radius:9px;border:2px solid #aab8cc;background:#172435"></button>
+<div style="flex:1;min-width:0"><div style="font-weight:700;letter-spacing:.1px">2131-PT-119</div><div style="display:flex;align-items:center;gap:7px;margin-top:5px"><button aria-label="Задание" style="padding:2px 8px 2px 0;border:0;background:transparent;color:#aab8cc;opacity:.72;line-height:0"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v1.5M10 16.8l4.6-4.6 1.6 1.6-4.6 4.6H10z"/></svg></button></div></div>
+<button aria-label="Изменить 2131-PT-119" style="position:absolute;right:7px;top:50%;transform:translateY(-50%);width:30px;height:30px;box-sizing:border-box;padding:0;border:1px solid #26394f;border-radius:9px;background:#172435;color:#edf4ff;display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.5 7.5 3 3"/></svg></button>
+</div>
+
+<div style="display:flex;align-items:center;gap:8px;min-height:50px;box-sizing:border-box;padding:4px 48px 4px 9px;position:relative;background:#111a27;border:1px solid #26394f;border-radius:12px">
+<button aria-label="Отметить 2131-LT-311" style="width:44px;height:44px;flex:0 0 44px;box-sizing:border-box;padding:0;border-radius:9px;border:2px solid #aab8cc;background:#172435"></button>
+<div style="flex:1;min-width:0"><div style="font-weight:700;letter-spacing:.1px">2131-LT-311</div><div style="display:flex;align-items:center;gap:7px;margin-top:5px"><button aria-label="Задание" style="padding:2px 8px 2px 0;border:0;background:transparent;color:#aab8cc;opacity:.72;line-height:0"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:16px;height:16px"><rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v1.5M10 16.8l4.6-4.6 1.6 1.6-4.6 4.6H10z"/></svg></button></div></div>
+</div>
+
+</div>
+
+<button aria-label="Добавить тэг" style="position:absolute;right:16px;bottom:16px;width:58px;height:58px;padding:0;border:0;border-radius:18px;background:linear-gradient(145deg,#7db5ff,#67a8ff);color:#07101b;box-shadow:0 8px 22px rgba(0,0,0,.30),0 0 0 1px rgba(103,168,255,.55),inset 0 1px 0 rgba(255,255,255,.18);display:grid;place-items:center"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width:26px;height:26px;stroke-width:2.2"><path d="M12 5v14M5 12h14"/></svg></button>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  componentWillUnmount() { clearTimeout(this.t); }
+  renderVals() {
+    const s = this.state || {};
+    const armed = !!s.armed;
+    return {
+      armed: armed,
+      idle: !armed,
+      isNew: !s.seen,
+      arm: () => {
+        clearTimeout(this.t);
+        this.setState({ armed: true, seen: true });
+        this.t = setTimeout(() => this.setState({ armed: false }), 3000);
+      }
+    };
+  }
+}
+</script>
+</body>
+</html>

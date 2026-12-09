@@ -1,0 +1,398 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "Add.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Шаг 1 · Тип прибора — подсказка по тегу",
+      "w": 390,
+      "x": 1880,
+      "y": 0
+    },
+    "ButtonStates.dc.html": {
+      "h": 1150,
+      "title": "Кнопка «В справочник» — три состояния",
+      "w": 390,
+      "x": 470,
+      "y": 0
+    },
+    "Catalog.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Каталог · вкладка «Все»",
+      "w": 390,
+      "x": 940,
+      "y": 0
+    },
+    "Main.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Tag list — карточка тега",
+      "w": 390,
+      "x": 0,
+      "y": 0
+    },
+    "CatalogFaults.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Каталог · вкладка «Неисправности»",
+      "w": 390,
+      "x": 1410,
+      "y": 0
+    },
+    "AddDevice.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Шаг 1 · Тип выбран — открылась модель",
+      "w": 390,
+      "x": 2350,
+      "y": 0
+    },
+    "AddFault.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Шаг 2 · Устранение",
+      "w": 390,
+      "x": 2820,
+      "y": 0
+    },
+    "AddPublish.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Шаг 3 · Авторство и публикация",
+      "w": 390,
+      "x": 3290,
+      "y": 0
+    },
+    "AddType.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Шаг 1 · Нужного типа нет — создать",
+      "w": 390,
+      "x": 1880,
+      "y": 964
+    },
+    "Lib.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Библиотека · всё на телефоне",
+      "w": 390,
+      "x": 0,
+      "y": 0,
+      "page": "offline"
+    },
+    "LibAdd.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "«+» · что добавить",
+      "w": 390,
+      "x": 470,
+      "y": 0,
+      "page": "offline"
+    },
+    "LibFiles.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Шаг 1 · файлы пачкой",
+      "w": 390,
+      "x": 940,
+      "y": 0,
+      "page": "offline"
+    },
+    "LibWhere.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Шаг 2 · куда положить",
+      "w": 390,
+      "x": 1410,
+      "y": 0,
+      "page": "offline"
+    },
+    "LibDone.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Итог · что найдётся поиском",
+      "w": 390,
+      "x": 1880,
+      "y": 0,
+      "page": "offline"
+    },
+    "LibNote.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Заметка с объекта",
+      "w": 390,
+      "x": 0,
+      "y": 1264,
+      "page": "offline"
+    },
+    "LibFault.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Неисправность · та же запись",
+      "w": 390,
+      "x": 470,
+      "y": 1264,
+      "page": "offline"
+    },
+    "LibCard.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Карточка файла · пометки",
+      "w": 390,
+      "x": 940,
+      "y": 1264,
+      "page": "offline"
+    },
+    "LibEdit.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Правка · подпись и прибор",
+      "w": 390,
+      "x": 1410,
+      "y": 1264,
+      "page": "offline"
+    },
+    "LibBulk.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Разобрать пачкой",
+      "w": 390,
+      "x": 1880,
+      "y": 1264,
+      "page": "offline"
+    },
+    "LibMark.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Пометка к странице · меняет модель",
+      "w": 390,
+      "x": 2350,
+      "y": 1264,
+      "page": "offline"
+    },
+    "LibType.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Куда положить: раздел → тип → название",
+      "w": 390,
+      "x": 3230,
+      "y": 1264,
+      "page": "offline"
+    },
+    "LibSection.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Пустой раздел · типы в той же строке",
+      "w": 390,
+      "x": 0,
+      "y": 2650,
+      "page": "offline"
+    },
+    "LibTools.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Добавить по ссылке",
+      "w": 390,
+      "x": 470,
+      "y": 2650,
+      "page": "offline"
+    },
+    "LibSave.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Сохранить выбранное",
+      "w": 390,
+      "x": 1880,
+      "y": 2650,
+      "page": "offline"
+    },
+    "LibBig.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Всё крупнее · 120 %",
+      "w": 390,
+      "x": 940,
+      "y": 2650,
+      "page": "offline"
+    },
+    "LibSelect.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Выделение долгим нажатием",
+      "w": 390,
+      "x": 1410,
+      "y": 2650,
+      "page": "offline"
+    },
+    "LibSend.dc.html": {
+      "h": 844,
+      "is_interactive": true,
+      "radius": 24,
+      "title": "Отправить · дополнить и поправить",
+      "w": 390,
+      "x": 2350,
+      "y": 2650,
+      "page": "offline"
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-12-02T12:25:00Z",
+    "v": 1
+  },
+  "designSystems": [],
+  "launch": {
+    "view": "canvas",
+    "page": "offline"
+  },
+  "noteOrder": [
+    "tl",
+    "ref",
+    "add",
+    "o1",
+    "o2",
+    "o3",
+    "o4",
+    "o5",
+    "o6"
+  ],
+  "notes": {
+    "ref": {
+      "kind": "title1",
+      "maxW": 860,
+      "text": "Справочник ТОиР",
+      "w": 240,
+      "x": 940,
+      "y": -300
+    },
+    "tl": {
+      "kind": "title1",
+      "maxW": 860,
+      "text": "Tag list",
+      "w": 240,
+      "x": 0,
+      "y": -300
+    },
+    "add": {
+      "kind": "title1",
+      "maxW": 1800,
+      "text": "Добавление: 3 шага на одном экране",
+      "x": 1880,
+      "y": -300
+    },
+    "o1": {
+      "kind": "title1",
+      "maxW": 2270,
+      "text": "Добавление: один путь для файла и для пачки",
+      "x": 0,
+      "y": -300,
+      "page": "offline"
+    },
+    "o2": {
+      "kind": "title1",
+      "maxW": 2740,
+      "text": "Правки, заметки и пометки",
+      "x": 0,
+      "y": 964,
+      "page": "offline"
+    },
+    "o3": {
+      "text": "Обязательно только выбрать файлы. Название и прибор подставляются сами; что не узнали, копится в «Без прибора» и разбирается пачкой. Один путь и для одного файла, и для пачки.",
+      "x": 2350,
+      "y": 0,
+      "w": 330,
+      "fill": "blue",
+      "page": "offline"
+    },
+    "o4": {
+      "text": "Меняет модель данных: у заметки появляется ссылка «материал + страница» — это пометка к странице. Нужно ваше решение.",
+      "x": 2820,
+      "y": 1264,
+      "w": 330,
+      "fill": "orange",
+      "page": "offline"
+    },
+    "o5": {
+      "text": "Меняет модель данных: тип прибора — категория второго уровня с кодом ISA (Давление › Датчики давления · PT). Разделы и типы добавляет пользователь, они могут быть пустыми; материал и прибор можно положить в раздел без типа. Нужно ваше решение.",
+      "x": 3700,
+      "y": 1264,
+      "w": 330,
+      "fill": "orange",
+      "page": "offline"
+    },
+    "o6": {
+      "kind": "title1",
+      "maxW": 2740,
+      "text": "Разделы и типы, инструменты, выделение, сохранение и отправка",
+      "x": 0,
+      "y": 2350,
+      "page": "offline"
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "ButtonStates.dc.html",
+    "Catalog.dc.html",
+    "CatalogFaults.dc.html",
+    "Add.dc.html",
+    "AddType.dc.html",
+    "AddDevice.dc.html",
+    "AddFault.dc.html",
+    "AddPublish.dc.html",
+    "Lib.dc.html",
+    "LibAdd.dc.html",
+    "LibFiles.dc.html",
+    "LibWhere.dc.html",
+    "LibDone.dc.html",
+    "LibNote.dc.html",
+    "LibFault.dc.html",
+    "LibCard.dc.html",
+    "LibEdit.dc.html",
+    "LibBulk.dc.html",
+    "LibMark.dc.html",
+    "LibType.dc.html",
+    "LibSection.dc.html",
+    "LibTools.dc.html",
+    "LibSave.dc.html",
+    "LibBig.dc.html",
+    "LibSelect.dc.html",
+    "LibSend.dc.html"
+  ],
+  "pages": [
+    {
+      "id": "shared",
+      "name": "Общая база (отложено)"
+    },
+    {
+      "id": "offline",
+      "name": "Офлайн: добавление и правки"
+    }
+  ],
+  "title": "Справочник ТОиР — экраны в стиле Tag list"
+}
