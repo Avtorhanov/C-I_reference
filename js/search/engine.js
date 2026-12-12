@@ -291,10 +291,28 @@
 
   // страницы → строки {l, o}: o — строка из распознанного текста (doc.ocr), а не из текста страницы
   const linesOf = s => String(s || '').split(/\r?\n/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  // Колонтитул у края страницы: строка среди трёх первых или трёх последних (номера страниц не считаются), которая с точностью
+  // до порядка слов и чисел («Октябрь 2025 Rosemount 3051» и «Rosemount 3051 Октябрь 2025» на чётных и нечётных страницах)
+  // стоит у края ещё хотя бы на двух страницах; в строке не меньше двух слов, одно — от четырёх букв («Рисунок 61» — подпись,
+  // а не колонтитул). Первое вхождение сохраняется — это может быть сам заголовок главы («16 Корректировка нуля…»), который
+  // потом повторяется вверху страниц; кроме строк с адресом сайта или годом («Октябрь 2025 Rosemount 3051», «www.Emerson.com»).
+  const edgeKey = l => l.replace(/^#+\s*/, '').toLowerCase().replace(/ё/g, 'е').match(/\p{L}+/gu);
+  function edgeDrop(pl) {
+    const edges = pl.map(ls => { const idx = ls.map((x, k) => k).filter(k => !/^[\d\s\-–—/]{1,9}$/.test(ls[k].l)); return new Set(idx.slice(0, 3).concat(idx.slice(-3))); });
+    const cnt = new Map(), keyAt = pl.map((ls, i) => new Map());
+    pl.forEach((ls, i) => { const seen = new Set(); for (const k of edges[i]) { const w = edgeKey(ls[k].l); if (!w || w.length < 2 || !w.some(x => x.length >= 4) || ls[k].l.length > 120) continue; const key = w.sort().join(' '); keyAt[i].set(k, key); if (!seen.has(key)) { seen.add(key); cnt.set(key, (cnt.get(key) || 0) + 1); } } });
+    const kept = new Set();
+    return pl.map((ls, i) => ls.filter((x, k) => {
+      const key = keyAt[i].get(k); if (!key || cnt.get(key) < 3) return true;
+      if (!kept.has(key) && !/www|@|©|http|(^|\D)(19|20)\d\d(\D|$)/i.test(x.l)) { kept.add(key); return true; }
+      kept.add(key); return false;
+    }));
+  }
   function cleanLines(pl) {
     const key = x => x.l.replace(/\d+/g, '#'), cnt = new Map();
     if (pl.length >= 3) for (const ls of pl) for (const k of new Set(ls.map(key))) cnt.set(k, (cnt.get(k) || 0) + 1);
     const thr = Math.max(3, Math.ceil(pl.length * 0.5));
+    if (pl.length >= 3) pl = edgeDrop(pl);
     return pl.map(ls => ls.filter((x, k) =>
       !/^[\d\s\-–—/]{1,9}$/.test(x.l) &&                                         // номер страницы
       !TOC.test(x.l) &&                                                          // строка оглавления
@@ -573,6 +591,21 @@
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   function close(A, B, d) { for (const x of A) for (const y of B) if (Math.abs(x - y) <= d) return true; return false; }
 
+  /* ---------- прибор по подписи документа ---------- */
+  // Как прибор называют на объекте: «фишер», «розмаунт», «трекс», «флюк», «тс600». Слово вопроса сравнивается с подписью
+  // документа не буквами, а «скелетом»: кириллица переводится в латиницу, похожие звуки сводятся к одному (x = кс, w = в,
+  // c = к, z = с, h не пишется), гласные после первой буквы выбрасываются. «фишер» и «Fisher» — fsr, «розмаунт» и
+  // «Rosemount» — rsmnt, «трекс» и «Trex» — trks, «флюк» и «Fluke» — flk, «вибротек» и «ВИБРОТЭК» — vbrtk.
+  const TRANSLIT = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sh', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya', ä: 'a', ö: 'o', ü: 'u', é: 'e' };
+  const translit = w => [...w.toLowerCase()].map(c => (TRANSLIT[c] !== undefined ? TRANSLIT[c] : c)).join('');
+  function skel(w) {
+    const t = translit(w).replace(/ph/g, 'f').replace(/x/g, 'ks').replace(/w/g, 'v').replace(/[qc]/g, 'k').replace(/z/g, 's').replace(/h/g, '');
+    return (t[0] || '') + t.slice(1).replace(/[aeiouy]/g, '').replace(/(.)\1+/g, '$1');
+  }
+  // номер модели: «TS600», «ASD-5000», «3051SF», «3144Р», «тс600» → ts600, asd5000, 3051sf, 3144r
+  const MODEL = /(?<![\p{L}\d])(\p{L}{0,4})[-\s]?(\d{3,5})(\p{L}{0,4})(?![\p{L}\d])/gu;
+  const modelsOf = text => { const out = []; for (const m of String(text || '').matchAll(MODEL)) out.push(translit(m[1] + m[2] + m[3])); return out; };
+
   /* ---------- движок ---------- */
   class Engine {
     constructor() { this.docs = new Map(); this.dirty = true; this.setSynonyms(DEFAULT_SYNONYMS); }
@@ -615,7 +648,8 @@
           this.chunks.push(c);
         }
       }
-      const post = new Map(), sum = [0, 0], freq = new Map(), ocrFreq = new Map(), lower = new Set();
+      const post = new Map(), sum = [0, 0], freq = new Map(), ocrFreq = new Map(), lower = new Set(), lowCnt = new Map(), allCnt = new Map();
+      this.lowCnt = lowCnt; this.allCnt = allCnt;
       this.lens = [[], []];
       this.chunks.forEach((c, ci) => {
         c.toks = [];
@@ -635,7 +669,8 @@
               if (minusAt(txt, tk)) terms.push('минус');
             }
             if (f === 1 && tk.t.length >= 4 && /^\p{L}+$/u.test(tk.t)) { const F = c.ocr ? ocrFreq : freq; F.set(tk.t, (F.get(tk.t) || 0) + 1); }
-            if (f === 1 && c.kind !== 'note' && txt[tk.s] !== txt[tk.s].toUpperCase()) lower.add(tk.t);   // слово со строчной в тексте документа
+            if (f === 1 && c.kind !== 'note' && txt[tk.s] !== txt[tk.s].toUpperCase()) { lower.add(tk.t); lowCnt.set(tk.t, (lowCnt.get(tk.t) || 0) + 1); }   // слово со строчной в тексте документа
+            if (f === 1 && c.kind !== 'note') allCnt.set(tk.t, (allCnt.get(tk.t) || 0) + 1);
             for (const term of terms) { let a = post.get(term); if (!a) post.set(term, (a = [])); a.push(ci, f, pos); }
             for (const [term, p] of at) post.get(term).push(ci, f, p);
           });
@@ -656,7 +691,74 @@
       // одного паспорта — не название, если в другом документе есть «преобразователь») и не стоит в словаре синонимов
       for (const w of [...this.names.keys()]) if (lower.has(w) || this.synKeys.has(family(w))) this.names.delete(w);
       this.nameTerms = [...this.names.keys()].sort();
+      this.buildDevices();
       this.dirty = false;
+    }
+    // Приметы прибора у каждого документа: слова подписи (имя файла, начало первой страницы, изготовитель) и частые марки из текста
+    // с первых трёх страниц («Fluke», «Trex», «Annubar» — латиницей с заглавной, не меньше 5 раз в документе). Название — не обычное
+    // слово: есть не больше чем у 40 % документов (или у трёх сверх тех, у кого оно в подписи), в тексте почти всегда с заглавной
+    // (со строчной — не больше 20 %; «HART» есть почти у всех, «руководство» пишут со строчной). Номера моделей — из подписи
+    // и частые (от 3 раз) с первых трёх страниц, если они есть не больше чем у трёх документов.
+    buildDevices() {
+      const docTok = new Map(), docModels = new Map();
+      for (const c of this.chunks) {
+        let t = docTok.get(c.docId); if (!t) docTok.set(c.docId, (t = new Map()));
+        for (const tk of c.toks[1]) t.set(tk.t, (t.get(tk.t) || 0) + 1);
+        let m = docModels.get(c.docId); if (!m) docModels.set(c.docId, (m = new Map()));
+        for (const x of modelsOf(c.text)) m.set(x, (m.get(x) || 0) + 1);
+      }
+      const df = new Map(), mdf = new Map();
+      for (const t of docTok.values()) for (const w of t.keys()) df.set(w, (df.get(w) || 0) + 1);
+      for (const m of docModels.values()) for (const [x, n] of m) if (n >= 3) mdf.set(x, (mdf.get(x) || 0) + 1);
+      this.docFreq = df;
+      const labelOf = new Map(); for (const c of this.chunks) if (!labelOf.has(c.docId)) labelOf.set(c.docId, c.label);
+      const inLabel = new Map(), raw = [];
+      for (const [id, label] of labelOf) {
+        const words = new Set(tokenize(label).map(x => x.t).filter(w => w.length >= 3 && /^\p{L}+$/u.test(w) && !STOP.has(w) && !EN_STOP.has(w)));
+        const t = docTok.get(id) || new Map();
+        // марки из текста
+        // марки и номера из текста — только те, что есть на первых трёх страницах (титул, введение): там называют прибор
+        const d0 = this.docs.get(id), txt = (d0.pages || []).join('\n'), head = (d0.pages || []).slice(0, 3).concat((d0.ocr || []).slice(0, 3)).join('\n'), caps = new Map();
+        const headCaps = new Set([...head.matchAll(/(?<![\p{L}])[A-Z][a-zäöü]{3,}|(?<![\p{L}])[A-Z]{3,}(?![\p{L}])/gu)].map(m => m[0].toLowerCase()));
+        for (const m of txt.matchAll(/(?<![\p{L}])[A-Z][a-zäöü]{3,}|(?<![\p{L}])[A-Z]{3,}(?![\p{L}])/gu)) { const w = m[0].toLowerCase(); if (headCaps.has(w)) caps.set(w, (caps.get(w) || 0) + 1); }
+        for (const [w, n] of caps) if (n >= 5) words.add(w);
+        const models = new Set(modelsOf(label)), headModels = new Set(modelsOf(head));
+        for (const [x, n] of docModels.get(id) || []) if (n >= 3 && headModels.has(x) && (mdf.get(x) || 0) <= 3) models.add(x);
+        raw.push({ id, words, models });
+        for (const w of words) inLabel.set(w, (inLabel.get(w) || 0) + 1);
+      }
+      const N = labelOf.size;
+      this.dev = raw.map(({ id, words, models }) => {
+        const keys = new Map();
+        for (const w of words) {
+          const lab = inLabel.get(w) || 0;
+          // обычное слово подписи («давления», «руководство», «петли»): есть у многих документов или в тексте чаще пишется со строчной
+          if (lab > N / 3 || (df.get(w) || 0) > Math.max(lab + 3, N * 0.4) || this.synKeys.has(family(w)) || (this.lowCnt.get(w) || 0) > 0.2 * (this.allCnt.get(w) || 0)) continue;
+          const k = skel(w); if (k.length < 3) continue;
+          if (!keys.has(k)) keys.set(k, new Set()); keys.get(k).add(w);
+        }
+        return { id, keys, models };
+      });
+    }
+    // слово или номер вопроса — примета прибора: документы и сила совпадения (3 — номер модели целиком, 2 — название,
+    // 1 — номер, с которого начинается номер модели: «3051» для 3051SF и 3051SHP)
+    devicesOf(word, q) {
+      const out = new Map(), put = (id, v) => { if (!(out.get(id) >= v)) out.set(id, v); };
+      if (!this.dev) return out;
+      if (/^\p{L}{3,}$/u.test(word) && !((this.docFreq.get(word) || 0) > 3)) {
+        const k = skel(word);
+        if (k.length >= 3) for (const d of this.dev) if (d.keys.has(k)) put(d.id, 2);
+      }
+      return out;
+    }
+    modelDevices(q) {
+      const out = new Map(), put = (id, v) => { if (!(out.get(id) >= v)) out.set(id, v); };
+      if (!this.dev) return out;
+      for (const m of modelsOf(q)) for (const d of this.dev) for (const x of d.models) {
+        if (x === m) put(d.id, 3);
+        else if (x.startsWith(m) && /^\d+$/.test(m) && /^\p{L}/u.test(x.slice(m.length))) put(d.id, 1);
+      }
+      return out;
     }
     stats() { if (this.dirty) this.build(); return { docs: this.docs.size, chunks: this.chunks.length, terms: this.terms.length }; }
     chunksOf(id) { if (this.dirty) this.build(); return this.chunks.filter(c => c.docId === id).length; }
@@ -751,8 +853,18 @@
         g.own = new Set(g.alts);                                        // своё слово весит больше, чем синоним
         gs.push(g);
       });
+      // 2а) название прибора, как на объекте («фишер», «розмаунт», «трекс»): ищется и написанием из подписи («fisher»),
+      // как опечатка не исправляется
+      for (const g of gs) if (g.key && !g.stopKey && !g.num) {
+        const dev = this.devicesOf(g.word);
+        if (dev.size && dev.size < this.docs.size) {
+          g.dev = dev; const k = skel(g.word);
+          for (const d of this.dev) if (dev.has(d.id)) for (const w of d.keys.get(k) || []) if (!g.alts.includes(w)) g.alts.push(w);
+          g.own = new Set(g.alts);
+        }
+      }
       // 3) опечатки: слова нет ни в библиотеке, ни в словаре — берём ближайшее
-      for (const g of gs) if (g.key && !g.stopKey && !g.alts.some(a => this.has(a)) && !this.synKeys.has(g.key)) {
+      for (const g of gs) if (g.key && !g.stopKey && !g.dev && !g.alts.some(a => this.has(a)) && !this.synKeys.has(g.key)) {
         const fix = this.fuzzy(g.word);
         if (fix) { info.fixes.push({ from: g.word, to: fix, kind: 'опечатка' }); g.word = fix; g.key = family(fix); g.alts = [g.key]; g.own = new Set(g.alts); }
       }
@@ -783,11 +895,21 @@
       // названный прибор: слово вопроса — название из подписи части документов библиотеки («эрис», «миракс»), но не всех;
       // само слово вопроса, а не его синоним
       const nameDocs = gs.map(g => {
+        if (g.num && this.dev) {     // номер модели из вопроса («5300», «644», «3051») — тоже примета прибора
+          const ids = new Set(); for (const d of this.dev) for (const x of d.models) if (x === g.word || (x.startsWith(g.word) && /^\p{L}/u.test(x.slice(g.word.length)))) ids.add(d.id);
+          return ids.size && ids.size < this.docs.size ? ids : null;
+        }
         if (g.pseudo || g.num || g.unit || g.stopKey || !g.key) return null;
         const ids = new Set();
         for (const a of g.own || g.alts) if (a.length >= 3) for (let i = lowerBound(this.nameTerms, a); i < this.nameTerms.length && this.nameTerms[i].startsWith(a); i++) this.names.get(this.nameTerms[i]).forEach(id => ids.add(id));
+        if (g.dev) for (const id of g.dev.keys()) ids.add(id);
         return ids.size && ids.size < this.docs.size ? ids : null;
       });
+      // сила, с которой вопрос называет прибор документа: 3 — номер модели целиком («asd5000», «3051sf», «тс600»), 2 — название,
+      // 1 — номер, с которого начинается номер модели («3051» для 3051SF)
+      const devStr = this.modelDevices(q);
+      if (devStr.size >= this.docs.size) devStr.clear();
+      gs.forEach((g, i) => { if (nameDocs[i]) for (const id of nameDocs[i]) { const v = g.dev && g.dev.get(id) || 2; if (!(devStr.get(id) >= v)) devStr.set(id, v); } });
       const concepts = new Map();   // корень → { weak, pseudo, name }
       gs.forEach((g, i) => {
         const r = root(i), c = concepts.get(r);
@@ -820,6 +942,7 @@
           const w = (exact ? 1 : 0.6) * (rare ? 1.5 : 1);
           let h = hit.get(ci); if (!h) hit.set(ci, (h = new Map()));
           const o = h.get(r); if (!o || w > o.w) h.set(r, { w, title: inTitle || (o && o.title) }); else if (inTitle) o.title = true;
+          if (concepts.get(r).name) continue;     // название прибора в тексте его же документа — не слово ответа
           let s = 0;
           for (let f = 0; f < 2; f++) {
             const fz = [...x[f + 4]].filter(p => !x[f].has(p)).length;
@@ -837,38 +960,75 @@
       }
       const sumOf = (ci, pick) => { let s = 0; for (const [r, o] of hit.get(ci) || []) { const k = concepts.get(r); s += pick(k, o); } return s; };
       const main = ci => sumOf(ci, (k, o) => (k.pseudo || k.weak ? 0 : o.w));           // предметные понятия вопроса
-      const cover = ci => sumOf(ci, (k, o) => (k.pseudo ? 0.5 * o.w : o.w));             // все, признак неисправности — полслова
+      const cover = ci => sumOf(ci, (k, o) => (k.name ? 0 : k.pseudo ? 0.5 * o.w : o.w));   // все, кроме названия прибора; признак неисправности — полслова
       const words = ci => sumOf(ci, k => (k.pseudo ? 0 : 1));
-      const inTitle = ci => sumOf(ci, (k, o) => (!k.pseudo && o.title ? 1 : 0));
+      const inTitle = ci => sumOf(ci, (k, o) => (!k.pseudo && !k.name && o.title ? 1 : 0));
       // раздел подходит к типу вопроса; вопрос без явного типа и без «как» («напряжение питания», «масса») — скорее про характеристики
       const fit = ci => { const t = this.chunks[ci].types; return want.size ? (t.some(x => want.has(x)) ? 2 : 0) : (!how && t.includes('spec') ? 1 : 0); };
       const note = ci => (this.chunks[ci].kind === 'note' ? 1 : 0);   // своя запись с объекта выше документа при равном совпадении
       // фрагмент документа названного прибора, где совпало и что-то кроме названия, — выше фрагментов других приборов
-      const named = ci => (nameDocs.some(s => s && s.has(this.chunks[ci].docId)) && sumOf(ci, (k, o) => (k.pseudo || k.weak || k.name ? 0 : o.w)) > 0 ? 1 : 0);
+      const named = ci => (devStr.has(this.chunks[ci].docId) && sumOf(ci, (k, o) => (k.pseudo || k.weak || k.name ? 0 : o.w)) > 0 ? devStr.get(this.chunks[ci].docId) : 0);
       const K = [...hit.keys()].map(ci => ({ ci, named: named(ci), main: main(ci), fit: fit(ci), title: inTitle(ci), note: note(ci), cover: cover(ci), near: near.get(ci) || 0, score: score.get(ci) }));
       K.sort((x, y) => y.named - x.named || y.main - x.main || y.fit - x.fit || y.title - x.title || y.note - x.note || y.cover - x.cover || y.near - x.near || y.score - x.score);
       const of = [...concepts.values()].filter(k => !k.pseudo).length;
+      // вес группы вопроса в отрывке: понятие считается один раз; признак неисправности, глагол-инфинитив и название прибора — меньше
+      // редкое слово весит больше частого («угол» больше, чем «обратная связь», которая есть в каждом разделе монтажа)
+      const idfs = hits.map(m => Math.log(1 + (N - m.size + 0.5) / (m.size + 0.5))), idfMax = Math.max(1e-9, ...idfs);
+      const gw = gs.map((g, i) => { const k = concepts.get(root(i)); return { r: root(i), w: (k.pseudo ? 0.3 : k.name ? 0.2 : k.weak ? 0.6 : 1) * (0.6 + 0.4 * idfs[i] / idfMax) }; });
       const results = K.slice(0, limit).map(k => {
         const ci = k.ci, marks = new Set(); hits.forEach(m => { const x = m.get(ci); if (x) { x[1].forEach(p => marks.add(p)); x[5].forEach(p => marks.add(p)); } });
-        return { chunk: this.chunks[ci], cover: words(ci), of, named: k.named, fit: k.fit, title: k.title, near: k.near, score: k.score, marks, snippet: this.snippet(this.chunks[ci], marks, hits, ci) };
+        return { chunk: this.chunks[ci], cover: words(ci), of, named: k.named, fit: k.fit, title: k.title, near: k.near, score: k.score, marks, ...this.passage(this.chunks[ci], marks, hits, ci, gw) };
       });
       return { groups: gs, intents: info.intents, fixes: info.fixes, total: K.length, results, ms: Date.now() - t0 };
     }
-    snippet(c, marks, hits, ci, width = 30) {
-      const toks = c.toks[1];
-      if (!toks.length) return c.text ? esc(c.text.slice(0, 200)) : NO_TEXT;
-      // окно, где видно больше разных слов вопроса
-      const gAt = new Map();
-      hits.forEach((m, gi) => { const x = m.get(ci); if (x) for (const p of [...x[1], ...x[5]]) { if (!gAt.has(p)) gAt.set(p, new Set()); gAt.get(p).add(gi); } });
-      const pos = [...gAt.keys()].sort((a, b) => a - b);
-      let best = 0, bestSc = -1;
-      for (const p0 of pos.length ? pos : [0]) {
-        const s0 = Math.max(0, p0 - 6), e0 = s0 + width, g = new Set(); let n = 0;
-        for (const p of pos) if (p >= s0 && p < e0) { gAt.get(p).forEach(x => g.add(x)); n++; }
-        if (g.size * 100 + n > bestSc) { bestSc = g.size * 100 + n; best = s0; }
+    // Отрывок: окно текста фрагмента, где больше всего разных понятий вопроса (своё слово весит больше синонима), — не начало
+    // раздела. Окно начинается с начала предложения или пункта, а если начало абзаца (новая строка после точки, пункт списка,
+    // шаг «1.», «①») совсем рядом выше — с него. Ответ: snippet — HTML с подсветкой; passage — тот же текст без разметки;
+    // page — страница PDF, где начинается отрывок (у фрагмента на нескольких страницах).
+    passage(c, marks, hits, ci, gw, width = 36) {
+      const toks = c.toks[1], text = c.text || '';
+      if (!toks.length) return { snippet: text ? esc(text.slice(0, 200)) : NO_TEXT, passage: text.slice(0, 200), page: (c.pages || [])[0] };
+      const at = new Map();          // позиция → понятие → вес
+      hits.forEach((m, gi) => {
+        const x = m.get(ci); if (!x) return; const { r, w } = gw[gi];
+        const put = (p, v) => { let e = at.get(p); if (!e) at.set(p, (e = new Map())); if (!(e.get(r) >= v)) e.set(r, v); };
+        x[1].forEach(p => put(p, (x[3].has(p) ? 1 : 0.8) * w)); x[5].forEach(p => put(p, 0.6 * w));
+      });
+      // начала предложений и абзацев
+      const sent = [0], para = new Set([0]);
+      for (let p = 1; p < toks.length; p++) {
+        const gap = text.slice(toks[p - 1].e, toks[p].s), ch = text[toks[p].s], prev = text.slice(Math.max(0, toks[p - 1].s - 1), toks[p - 1].e);
+        const cap = ch !== ch.toLowerCase() || /\d/.test(ch), bullet = /[•●▪■◦·①-⑳➀-➉*]|(^|\n)\s*[-–—]\s*$/.test(gap);
+        const num = isNum(toks[p - 1].t) && /^\.?\s+$/.test(gap) && /(^|\n)\s*$/.test(text.slice(Math.max(0, toks[p - 1].s - 1), toks[p - 1].s));   // «1. Подайте», «3) …»
+        if (gap.includes('\n') && (/[.!?:;]\s*\n/.test(gap) || bullet || (cap && /[^\p{L},(-]\s*\n/u.test(gap) === false && cap))) { sent.push(p); para.add(p); }
+        else if (bullet && cap) { sent.push(p); para.add(p); }
+        else if (/[.!?]\s+$/.test(gap) && cap && !(isNum(toks[p - 1].t) && isNum(toks[p].t))) sent.push(p);
+        if (num && cap) para.add(p - 1);
       }
-      const e0 = Math.min(toks.length, best + width);
-      return (best > 0 ? '… ' : '') + this.markup(c, marks, toks[best].s, toks[e0 - 1].e).replace(/\n/g, ' ') + (e0 < toks.length ? ' …' : '');
+      for (const p of para) if (!sent.includes(p)) sent.push(p);
+      sent.sort((a, b) => a - b);
+      const pos = [...at.keys()].sort((a, b) => a - b);
+      const scoreOf = (s0, e0) => { const best = new Map(); let n = 0; for (const p of pos) { if (p < s0) continue; if (p >= e0) break; n++; for (const [r, v] of at.get(p)) if (!(best.get(r) >= v)) best.set(r, v); } let sc = 0; for (const v of best.values()) sc += v; return sc * 100 + Math.min(n, 10); };
+      let best = 0, bestSc = -1;
+      for (const s0 of sent) { const sc = scoreOf(s0, s0 + width); if (sc > bestSc) { bestSc = sc; best = s0; } }
+      // самое позднее начало предложения с тем же набором понятий (отрывок начинается там, где начинается ответ)
+      for (const s0 of sent) if (s0 > best && pos.some(p => p >= s0 && p < s0 + width)) { if (scoreOf(s0, s0 + width) >= bestSc - Math.min(10, 0) && Math.floor(scoreOf(s0, s0 + width) / 100) >= Math.floor(bestSc / 100)) best = s0; else break; }
+      // начало абзаца рядом выше
+      let start = best; for (let p = best; p >= Math.max(0, best - 18); p--) if (para.has(p)) { start = p; break; }
+      const end = Math.min(toks.length, best + width), from = toks[start].s, to = toks[end - 1].e;
+      const plainText = text.slice(from, to).replace(/\s*\n\s*/g, ' ');
+      return {
+        snippet: (start > 0 ? '… ' : '') + this.markup(c, marks, from, to).replace(/\n/g, ' ') + (end < toks.length ? ' …' : ''),
+        passage: plainText, page: this.pageOf(c, text.slice(from, to))
+      };
+    }
+    // страница, где начинается отрывок: первые слова отрывка ищутся в тексте страниц фрагмента
+    pageOf(c, part) {
+      const pg = c.pages || []; if (pg.length < 2) return pg[0];
+      const d = this.docs.get(c.docId); if (!d) return pg[0];
+      const key = tokenize(part).slice(0, 6).map(x => x.t).join(' ');
+      for (const p of pg) { const t = tokenize(String((d.pages || [])[p - 1] || '') + '\n' + String((d.ocr || [])[p - 1] || '')).map(x => x.t).join(' '); if (key && t.includes(key)) return p; }
+      return pg[0];
     }
     markup(c, marks, from = 0, to = c.text.length) {
       if (!c.text) return NO_TEXT;
