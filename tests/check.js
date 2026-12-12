@@ -45,6 +45,9 @@ E.setSynonyms(synText);
 
 const low = s => String(s || '').toLowerCase().replace(/ё/g, 'е');
 const secOf = c => [c.title, c.sub].filter(Boolean).join(' › ');
+// ключ файла сверяется с именем документа и с ним же с расширением («преобразователи давления.pdf» не совпадает
+// с «Преобразователи давления Rosemount»); раздел ok засчитывается и по разделу, в котором лежит подраздел (parent)
+const docKey = c => low(c.docName) + (c.kind === 'pdf' && !/\.pdf$/i.test(c.docName) ? '.pdf' : '');
 // у распознанного текста заголовок бывает с ошибкой («Примые участки»): раздел засчитывается, если отличается
 // не больше чем на одну букву на каждые восемь
 function lev(a, b) { let p = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[b.length]; }
@@ -65,21 +68,25 @@ const parseOk = ok => {
   if (p) { const m = p.match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/); if (!m) throw new Error(`Страница в ok не число: «${ok}»`); pg = []; for (let i = +m[1]; i <= +(m[2] || m[1]); i++) pg.push(i); }
   return { d: low(d), s: low(s), pg, abz: a ? normP(a) : null };
 };
-// уровень совпадения результата x с ok: 0 — нет, 1 — раздел, 2 — страница, 3 — абзац
-function level(x, o) {
+// совпадение результата x с ok по уровням. Файл должен совпасть всегда. sec — раздел (как раньше); str — страница:
+// страницы фрагмента включают страницу ok (раздел не важен); abz — ещё и показанный отрывок содержит начало абзаца
+function match(x, o) {
   const c = x.chunk, has = (hay, n) => (c.ocr ? near(low(hay), n) : low(hay).includes(n));
-  if (!((!o.d || low(c.docName).includes(o.d)) && (!o.s || has(secOf(c), o.s)))) return 0;
-  if (!o.pg || !(c.pages || []).some(p => o.pg.includes(p))) return 1;
-  if (!o.abz || !near(normP(plain(x.passage || x.snippet)), o.abz)) return 2;
-  return 3;
+  if (o.d && !docKey(c).includes(o.d)) return { sec: false, str: false, abz: false };
+  const sec = !o.s || has(secOf(c), o.s) || !!(c.parent && has(c.parent + ' › ' + secOf(c), o.s));
+  const str = !!o.pg && (c.pages || []).some(p => o.pg.includes(p));
+  const abz = str && !!o.abz && near(normP(plain(x.passage || x.snippet)), o.abz);
+  return { sec, str, abz };
 }
+// прежний вид для кода ниже: 3 — абзац, 2 — страница, 1 — раздел (каждый уровень считается сам по себе через rankAt)
+function level(x, o) { const m = match(x, o); return { 1: m.sec, 2: m.str, 3: m.abz }; }
 
 const rows = [];
 for (const v of questions) {
   const r = E.search(v.q, 10), oks = v.ok.map(parseOk);
   const hasStr = oks.some(o => o.pg), hasAbz = oks.some(o => o.pg && o.abz);
-  const lv = r.results.map(x => Math.max(0, ...oks.map(o => level(x, o))));
-  const rankAt = L => lv.findIndex(n => n >= L) + 1;
+  const lv = r.results.map(x => oks.map(o => level(x, o)));
+  const rankAt = L => lv.findIndex(ms => ms.some(m => m[L])) + 1;
   rows.push({
     q: v.q, tema: v.tema || '', rank: rankAt(1),
     ...(hasStr ? { rankStr: rankAt(2) } : {}), ...(hasAbz ? { rankAbz: rankAt(3) } : {}),
