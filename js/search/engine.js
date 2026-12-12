@@ -138,6 +138,30 @@
       .replace(/([А-Яа-яЁё])([03])(?=[А-Яа-яЁё])/g, (m, a, d) => a + (a === a.toUpperCase() ? (d === '0' ? 'О' : 'З') : (d === '0' ? 'о' : 'з')))
       .replace(/[ \t]+/g, ' ');
   }
+  // Сдвинутая кириллица. В части PDF у шрифта испорчена таблица ToUnicode, и pdf.js (как и pdftotext) отдаёт русские буквы,
+  // сдвинутые на −0x1D6: «Ɋɭɤɨɜɨɞɫɬɜɨ» вместо «Руководство» (А…я → U+023A…U+0279, Ё → U+022B, ё → U+027B — латиница
+  // расширенная-B и знаки IPA); латиница, цифры и знаки при этом целые. Документ признаётся сдвинутым, только если таких букв
+  // много (от 100) и после обратного сдвига они похожи на русский текст: гласных 30–60 % и почти в каждом слове от трёх букв
+  // есть гласная. Отдельные знаки IPA в английском тексте («ə», «ɪ», «ɛ») под это не подходят: их мало, и после сдвига
+  // получаются «Я», «р», «б» — без гласных. Тогда сдвигаются обратно все такие буквы документа.
+  const CYR_SHIFT = 0x1D6, SHIFTED = /[ȫȺ-ɹɻ]/g, SHIFTED_WORD = /[ȫȺ-ɹɻ]{3,}/g;
+  const unshift = s => s.replace(SHIFTED, ch => String.fromCharCode(ch.charCodeAt(0) + CYR_SHIFT));
+  function shiftedCyr(texts) {
+    let n = 0, vow = 0, words = 0, voiced = 0;
+    for (const raw of texts || []) {
+      if (typeof raw !== 'string') continue;
+      const t = raw.match(SHIFTED); if (!t) continue;
+      n += t.length; for (const ch of unshift(t.join(''))) if ('аеиоуыэюяАЕИОУЫЭЮЯЁё'.includes(ch)) vow++;
+      for (const w of raw.match(SHIFTED_WORD) || []) { words++; if (/[аеиоуыэюяё]/i.test(unshift(w))) voiced++; }
+    }
+    return n >= 100 && vow >= n * 0.3 && vow <= n * 0.6 && words > 0 && voiced >= words * 0.9;
+  }
+  // текст документа со сдвинутой кириллицей — обратно в кириллицу; остальные документы не меняются (тот же объект)
+  function fixShiftedCyr(doc) {
+    if (!doc || !Array.isArray(doc.pages) || !shiftedCyr(doc.pages)) return doc;
+    return Object.assign({}, doc, { pages: doc.pages.map(p => (typeof p === 'string' ? unshift(p) : p)) });
+  }
+
   const TOK = /°\s?[CСcсFf]?|\p{L}+|\p{N}+/gu;     // «°С» и «°» — отдельное слово «градус»
   function tokenize(text) {
     const out = []; let m; TOK.lastIndex = 0;
@@ -552,7 +576,8 @@
   /* ---------- движок ---------- */
   class Engine {
     constructor() { this.docs = new Map(); this.dirty = true; this.setSynonyms(DEFAULT_SYNONYMS); }
-    addDoc(doc) { this.docs.set(doc.id, doc); this.dirty = true; }
+    // документ со сдвинутой кириллицей чинится здесь: и при добавлении, и для библиотек, уже сохранённых битыми (IndexedDB, выгрузки)
+    addDoc(doc) { this.docs.set(doc.id, fixShiftedCyr(doc)); this.dirty = true; }
     removeDoc(id) { this.docs.delete(id); this.dirty = true; }
     setSynonyms(text) {
       // строка — группа равнозначных слов или фраз через «=»; строки без «=» (например, «# раздел») пропускаются
@@ -853,5 +878,5 @@
     }
   }
 
-  return { stem, family, tokenize, unify, cleanOcr, chunkDocument, Engine, DEFAULT_SYNONYMS, SYNONYMS_VERSION, esc };
+  return { stem, family, tokenize, unify, cleanOcr, shiftedCyr, unshiftCyr: unshift, chunkDocument, Engine, DEFAULT_SYNONYMS, SYNONYMS_VERSION, esc };
 });

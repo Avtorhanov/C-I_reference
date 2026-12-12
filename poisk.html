@@ -206,7 +206,7 @@ footer p{margin:0 0 6px}
 <script>
 {
 const $ = s => document.querySelector(s);
-const { Engine, DEFAULT_SYNONYMS, SYNONYMS_VERSION, esc, tokenize, cleanOcr } = window.OfflineSearch;
+const { Engine, DEFAULT_SYNONYMS, SYNONYMS_VERSION, esc, tokenize, cleanOcr, shiftedCyr, unshiftCyr } = window.OfflineSearch;
 const E = new Engine(), docs = new Map(), files = new Map(), pdfCache = new Map();
 const PDF = () => window.pdfjsLib, OCR = () => window.PageOCR;
 if (PDF()) PDF().GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -530,7 +530,9 @@ async function openViewer(i) {
   const c = x.chunk;
   // найденные слова фрагмента — по ним подсвечиваются строки на странице
   const words = new Set(); for (const p of x.marks) { const t = c.toks[1][p]; if (t) words.add(t.t); }
-  view = { x, page: c.pages[0] || 1, task: null, words };
+  // у PDF со сдвинутой кириллицей («Ɋɭɤɨɜɨɞɫɬɜɨ») движок ищет по починенному тексту — текстовый слой страницы чинится так же
+  const d0 = docs.get(c.docId);
+  view = { x, page: c.pages[0] || 1, task: null, words, unshift: !!d0 && c.kind === 'pdf' && shiftedCyr(d0.pages) };
   $('#vDoc').textContent = c.docName; $('#vSec').textContent = title(c);
   $('#vText').innerHTML = E.markup(c, x.marks);
   $('#vNote').textContent = '';
@@ -585,7 +587,7 @@ async function drawPage() {
     // подсветка найденного в тексте страницы: куски текстового слоя, где есть найденные слова
     const tc = await page.getTextContent();
     for (const it of tc.items) {
-      if (!it.str || !it.transform || !lit(it.str, view.words)) continue;
+      if (!it.str || !it.transform || !lit(view.unshift ? unshiftCyr(it.str) : it.str, view.words)) continue;
       const [x1, y1, x2, y2] = vpRect(vp, it);
       rects.push([x1 / cv.width, y1 / cv.height, x2 / cv.width, y2 / cv.height]);
     }
