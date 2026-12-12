@@ -44,6 +44,8 @@ const synText = synPath ? fs.readFileSync(synPath, 'utf8') : (lib.synonyms || S.
 E.setSynonyms(synText);
 
 const low = s => String(s || '').toLowerCase().replace(/ё/g, 'е');
+// номер раздела с точкой и без («7.1.7. Монтаж» = «7.1.7 Монтаж») сравнивается одинаково
+const lowSec = s => low(s).replace(/(\d)\.(?=\s|$)/g, '$1');
 const secOf = c => [c.title, c.sub].filter(Boolean).join(' › ');
 // ключ файла сверяется с именем документа и с ним же с расширением («преобразователи давления.pdf» не совпадает
 // с «Преобразователи давления Rosemount»); раздел ok засчитывается и по разделу, в котором лежит подраздел (parent)
@@ -71,7 +73,7 @@ const parseOk = ok => {
 // совпадение результата x с ok по уровням. Файл должен совпасть всегда. sec — раздел (как раньше); str — страница:
 // страницы фрагмента включают страницу ok (раздел не важен); abz — ещё и показанный отрывок содержит начало абзаца
 function match(x, o) {
-  const c = x.chunk, has = (hay, n) => (c.ocr ? near(low(hay), n) : low(hay).includes(n));
+  const c = x.chunk, has = (hay, n) => (c.ocr ? near(lowSec(hay), lowSec(n)) : lowSec(hay).includes(lowSec(n)));
   if (o.d && !docKey(c).includes(o.d)) return { sec: false, str: false, abz: false };
   const sec = !o.s || has(secOf(c), o.s) || !!(c.parent && has(c.parent + ' › ' + secOf(c), o.s));
   const str = !!o.pg && (c.pages || []).some(p => o.pg.includes(p));
