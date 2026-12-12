@@ -46,9 +46,12 @@
     'мне я можно нужно надо сделать какой какая какое какие каким каких какую каков какова каково каковы который которая которое которые ' +
     'то там тут еще ещё почему зачем сколько часто ну вот если когда чем чего кто куда откуда либо есть был была было были будет так также тоже ' +
     'уже все всё всех всем весь вся мой моя мое мои наш свой его ее их он она оно они мы вы ты очень просто вообще сейчас теперь потом опять снова ' +
-    'делать делает сделал сделали проводить проводят проводится провести выполнять выполнить выполняют производить произвести осуществлять'));
+    'делать делает сделал сделали проводить проводят проводится провести выполнять выполнить выполняют производить произвести осуществлять '));
   const EN_STOP = new Set(W('the a an of to in on at by for from with and or is are be how what why when where which do does can i my it this that'));
 
+  // предлоги места и времени: в ответе они часто есть («перед калибровкой», «после монтажа»), поэтому ищутся, но только целиком
+  // («перед» не находит «передачу»); «без X» — см. groups
+  const PREP = new Set(W('перед после через между без прежде'));
   const FAULT = new Set(W('не нет почему ошибка ошибку сбой неисправность неисправен поломка'));   // вопрос про неисправность
   // глагол в неопределённой форме («поменять», «выставить», «войти») — действие, а не предмет вопроса: весит меньше
   const NOT_VERB = new Set(W('сеть путь суть нить ртуть печать мощь'));
@@ -226,6 +229,7 @@
     }
     return p1[b.length];
   }
+  const swapped = (a, b) => { for (let i = 0; i + 1 < a.length; i++) if (a[i] !== b[i]) return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2); return false; };
   function lowerBound(list, x) { let lo = 0, hi = list.length; while (lo < hi) { const m = (lo + hi) >> 1; if (list[m] < x) lo = m + 1; else hi = m; } return lo; }
 
   /* ---------- тип вопроса и тип раздела ---------- */
@@ -281,11 +285,26 @@
   const MDHEAD = /^#{1,6}\s+(.{2,120})$/u;              // «## Заголовок»: так помечены строки крупным шрифтом из PDF и заголовки в TXT/MD
   // распознанный текст: номер раздела без пробела («2.2Монтаж»), скобки подзаголовка читаются как «[Зарядка)»
   const HEAD_OCR = /^(\d{1,2}(?:\.\d{1,2}){0,3})\.?([A-ZА-ЯЁ][a-zа-яёА-ЯЁ]{2,}[^.!?:;,]{0,68})$/u;
+  // номер после текста, как его отдаёт pdf.js у части английских руководств: «Spare parts10.2.», «Auto / Manual8.4.»
+  const HEAD_TAIL = /^([A-ZА-ЯЁ][^.!?:;,]{1,80}?)\s?(\d{1,2}(?:\.\d{1,2}){0,3})\.$/u;
   const SUB = /^[【\[]\s*([^】\])]*[А-Яа-яЁё][^】\])]*)[】\])]/u;
   const SUB_OCR = /^[【\[{]\s*([А-ЯЁA-Z][^】\]})]{2,60}?)\s*[】\]})]?$/u;     // «{Клапан не перемещается]», «[Автоколебания» без скобки
   // «Приложение А. Сертификат…», «ПРИЛОЖЕНИЕ Б (обязательное)», «Приложение 1 Схемы»; «Приложение Б содержит…» — текст, а не заголовок
-  const APPENDIX = /^(?:ПРИЛОЖЕНИЕ|Приложение)\s+(?:[А-ЯЁA-Z]|\d{1,2})(?:\s*[.)]|\s*$|\s+[(«"А-ЯЁA-Z])/u;
+  const APPENDIX = /^(?:ПРИЛОЖЕНИЕ|Приложение)\s+(?:[А-ЯЁA-Z]\d?|\d{1,2})(?:\s*[.)]|\s*$|\s+[(«"А-ЯЁA-Z])/u;
   const isAppendix = l => l.length <= 110 && APPENDIX.test(l) && !/[.:;,]$/.test(l);
+  // Не заголовок раздела, хотя набрано крупно или с номером: предупреждение («ВНИМАНИЕ!», «W Предупреждение», «CAUTION») —
+  // блок внутри текущего раздела; шаг («1. Нажмите…», «2) При необходимости нажмите M») и пункт списка; продолжение фразы
+  // (со строчной буквы) или целый абзац длиннее 90 знаков.
+  const WARN = /^(?:W\s?)?(?:внимание|осторожно|предостережение|примечание|примечания|предупреждение|опасно|важно|warning|caution|note|notice|danger|important)(?![\p{L}])/iu;
+  const IMPER = /(^|\s)[А-ЯЁа-яё]{2,}(?:ите|йте|ьте)(?![\p{L}])/u;
+  function notHeading(line, numbered) {
+    const t = line.replace(/^\d{1,2}(?:\.\d{1,2}){0,3}[.)]?\s*/, '');
+    if (WARN.test(t) && t.length <= 40) return true;
+    if (/^[•●▪■◦·*–—-]\s/.test(line)) return true;
+    if (/^\d{1,2}[.)]\s/.test(line) && IMPER.test(t.split(/\s+/).slice(0, 4).join(' '))) return true;
+    if (!numbered && (/^\p{Ll}/u.test(t) || line.length > 90)) return true;
+    return false;
+  }
   const TOC = /(\.\s?){5,}|…{2,}|_{5,}/;
   const MAX_CHUNK = 1400, PART = 900;
 
@@ -353,11 +372,15 @@
       const g = total++;
       if (x.o === 2) return;
       const md = MDHEAD.exec(x.l), line = md ? md[1].trim() : x.l;
-      const h = HEAD.exec(line) || (x.o ? HEAD_OCR.exec(line) : null);
+      let h = HEAD.exec(line) || (x.o ? HEAD_OCR.exec(line) : null);
+      if (!h) { const t = HEAD_TAIL.exec(line); if (t && (!/\s$/.test(t[1]) || t[2].includes('.'))) h = [line, t[2], t[1].trim()]; }
+      // номер с ведущим нулём в части («3.01.10», «2.02.01») — код меню или параметра, а не номер раздела
+      if (h && (/(^|\.)0\d/.test(h[1]) || notHeading(line, true))) return;
       if (h) cands.push({ key: i + ':' + j, j, g, h, num: h[1].split('.').map(Number), t: (h[1] + ' ' + h[2].trim()).toLowerCase() });
     }));
     const n = cands.length, keep = new Set();
-    cands.forEach((c, k) => { c.w = (k + 1 < n ? cands[k + 1].g : total) - c.g > 1 ? 2 : 1; });
+    // строка оглавления с номером страницы в конце («12.2 Измерение тремя лучами 53») весит совсем мало
+    cands.forEach((c, k) => { c.w = /\s\d{1,3}$/.test(c.h[2].trim()) && c.h[2].trim().split(/\s+/).length >= 3 ? 0.25 : (k + 1 < n ? cands[k + 1].g : total) - c.g > 1 ? 2 : 1; });
     if (n > 3000) cands.forEach(c => keep.add(c.key));
     else {
       const best = [], prev = [];
@@ -377,7 +400,7 @@
   }
   function chunkDocument(doc) {
     const pages = docLines(doc), plan = headPlan(pages);
-    const parts = [], nums = new Map(); let cur = null, heads = 0;
+    const parts = [], nums = new Map(); let cur = null, heads = 0, lastNum = '';
     // раздел, под которым до следующей страницы нет текста (только рисунки или схемы), остаётся отдельным фрагментом без текста
     const open = (title, sub, p, parent) => {
       if (cur && cur.lines.length) parts.push(cur);
@@ -387,7 +410,7 @@
     pages.forEach((ls, i) => ls.forEach((x, j) => {
       const pk = plan.get(i + ':' + j);
       if (pk === 'drop') return;                                               // колонтитул главы
-      const l = x.l, md0 = x.o === 2 ? null : MDHEAD.exec(l), line = md0 ? md0[1].trim() : l;
+      const l = x.l, mdr = x.o === 2 ? null : MDHEAD.exec(l), line = mdr ? mdr[1].trim() : l, md0 = mdr && !(pk === undefined && notHeading(line, false)) ? mdr : null;
       const h = pk || null, md = pk === null ? null : md0;                    // номер не по порядку — пункт списка или строка таблицы
       const app = !h && !md && pk === undefined && x.o !== 2 && isAppendix(line);
       if (h || md || app) {
@@ -395,8 +418,11 @@
         if (md && !h && cur && cur.md === 1 && !cur.lines.length) { cur.title += ' ' + t; cur.md = 2; heads++; return; }   // заголовок в две строки
         if (!(md && !h && cur && cur.md === 2 && !cur.lines.length)) {
           // подраздел «3.1 …» помнит свой раздел «3 Настройка»
+          // ненумерованный подзаголовок («Дроссель и Auto/Manual») лежит в последнем нумерованном разделе
           let parent = '';
-          if (h) { const n = h[1]; nums.set(n, t); if (n.includes('.')) parent = nums.get(n.slice(0, n.lastIndexOf('.'))) || ''; }
+          if (h) { const n = h[1]; nums.set(n, t); lastNum = t; if (n.includes('.')) parent = nums.get(n.slice(0, n.lastIndexOf('.'))) || ''; }
+          else if (app) lastNum = '';
+          else parent = lastNum;
           open(t, '', i + 1, parent); cur.md = h || app ? 0 : 1; heads++; return;
         }
         // третья крупная строка подряд — уже не заголовок, а текст
@@ -454,7 +480,7 @@
   }
 
   /* ---------- словарь синонимов по умолчанию ---------- */
-  const SYNONYMS_VERSION = 5;
+  const SYNONYMS_VERSION = 6;
   const DEFAULT_SYNONYMS = [
     'напряжение = вольтаж = вольт = V',
     'сопротивление = ом = ohm',
@@ -584,7 +610,49 @@
     'ПНГ = поверочный нулевой газ = нулевой газ = zero gas',
     'СЗО = светозвуковой оповещатель',
     'НКПР = LEL = нижний концентрационный предел распространения пламени',
-    'ФИД = фотоионизационный = фотоионизационный детектор'
+    'ФИД = фотоионизационный = фотоионизационный детектор',
+    '# версия 6 (12.12): Библиотека ТОиР — позиционеры, коммуникаторы, расходомеры, RU = EN для английских руководств',
+    'переполюсовка = обратная полярность = перепутал полярность = перепутал плюс и минус = wrong polarity',
+    'маленький = малый = небольшой = small',
+    'редуктор = фильтр-регулятор = регулятор давления воздуха = air filter regulator',
+    'угол = angle',
+    'рычаг = lever',
+    'крышка = cover',
+    'затянуть = затягивать = затяжка = tighten',
+    'вытащить = извлечь = вынуть = выдвинуть = remove',
+    'запитать = подать питание = подавать питание = power up',
+    'не видит = нет связи = не отвечает = no communication',
+    'прогонка = автошаг = линейное изменение = ramp',
+    'корнеизвлечение = квадратный корень = квадратному корню = square root',
+    'перепадник = датчик перепада = разность давлений = differential pressure',
+    'защита от записи = блокировка настроек = write protection = write protect',
+    'перемычка = джампер = jumper',
+    'уравнительный клапан = уравнительный вентиль = equalizing valve',
+    'ток отказа = уровень аварийного сигнала = режим отказа = failure mode',
+    'насыщение = saturation',
+    'время отклика = быстродействие = response time',
+    'полевой коммуникатор = HART-коммуникатор = field communicator',
+    'обратный поток = двунаправленный = в обоих направлениях = bidirectional',
+    'незаполненная труба = неполная труба = труба не полная',
+    'вихревой = вихревик = vortex',
+    'сумматор = накопленный объем = totalizer',
+    'налипание = отложения = нарост = buildup',
+    'ложное срабатывание = false trip',
+    'задержка = delay',
+    'петля = контур = loop',
+    'имитация = имитировать = моделирование = симуляция = simulation',
+    'ход = ход штока = stroke = travel',
+    'привод = актуатор = исполнительный механизм = actuator',
+    'ручной = ручное = manual',
+    'инициализация = init',
+    'адрес опроса = polling address',
+    'разбивка диапазона = split range',
+    'датчик положения = position transmitter',
+    'кабельный ввод = гермоввод = cable gland',
+    'шток = stem',
+    'концевик = концевой выключатель = limit switch',
+    'дергается = гуляет = рыскает = рыскание = работает нестабильно',
+    'сдвинулся = съехал = сместился'
   ].join('\n');
 
   const NO_TEXT = '<i>Текста нет: на странице рисунки или схемы — откройте страницу.</i>';
@@ -745,7 +813,9 @@
     devicesOf(word, q) {
       const out = new Map(), put = (id, v) => { if (!(out.get(id) >= v)) out.set(id, v); };
       if (!this.dev) return out;
-      if (/^\p{L}{3,}$/u.test(word) && !((this.docFreq.get(word) || 0) > 3)) {
+      // обычное слово вопроса («клапан») не название: в текстах оно со строчной или есть у многих документов
+      const all = this.allCnt.get(word) || 0, common = (this.lowCnt.get(word) || 0) > 0.2 * all || (this.docFreq.get(word) || 0) > this.docs.size * 0.4;
+      if (/^\p{L}{3,}$/u.test(word) && !common) {
         const k = skel(word);
         if (k.length >= 3) for (const d of this.dev) if (d.keys.has(k)) put(d.id, 2);
       }
@@ -765,7 +835,7 @@
     lookup(alt) {
       const res = new Map();
       const add = a => { for (let i = 0; i < a.length; i += 3) { let e = res.get(a[i]); if (!e) res.set(a[i], (e = [new Set(), new Set()])); e[a[i + 1]].add(a[i + 2]); } };
-      if (alt.length <= 2 || isNum(alt) || /^\d+\.\d+$/.test(alt)) { const a = this.post.get(alt); if (a) add(a); return res; }   // короткие слова и числа — только целиком
+      if (alt.length <= 2 || isNum(alt) || /^\d+\.\d+$/.test(alt) || PREP.has(alt)) { const a = this.post.get(alt); if (a) add(a); return res; }   // короткие слова, числа и предлоги — только целиком
       for (let i = lowerBound(this.terms, alt); i < this.terms.length && this.terms[i].startsWith(alt); i++) if (this.terms[i] === alt || !STOP.has(this.terms[i])) add(this.post.get(this.terms[i]));
       return res;
     }
@@ -795,6 +865,11 @@
         for (let i = lowerBound(list, word[0]); i < list.length && list[i][0] === word[0]; i++) {
           const w = list[i]; if (w === word || Math.abs(w.length - word.length) > max) continue;
           const d = dist(word, w, max); if (d > max) continue;
+          // обычное слово не исправляется в слово другого корня («задвижка» → «задержка», «подогнать» → «подождать»,
+          // «лишний» → «линий»): две правки — только в длинном слове с тем же началом; одна правка в коротком слове —
+          // только пропущенная буква («клапн» → «клапан») или переставленные соседние буквы
+          if (d === 2 && (word.length < 9 || w.slice(0, 5) !== word.slice(0, 5))) continue;
+          if (d === 1 && word.length < 7 && !(w.length > word.length || (w.length === word.length && swapped(word, w)))) continue;
           const f = this.freq.get(w) || 0;
           if (d < bd || (d === bd && f > bf)) { best = w; bd = d; bf = f; }
         }
@@ -848,7 +923,10 @@
         }
         const stop = STOP.has(t) || EN_STOP.has(t), abbr = tk.up && !caps;     // «ТО», «КЗ», «ПЧ» — аббревиатуры, а не служебные слова
         if (stop && !abbr) return;
-        const g = { word: t, key: fam[i], alts: stop ? [] : [fam[i]], stopKey: stop, weak: isInfinitive(t) };
+        // «без X»: X — то, чего в ответе быть не должно («без калибратора», «без снятия крышки»): совпадение с X не главное,
+        // а раздел с X в заголовке ниже
+        const prevWord = toks.slice(0, i).reverse().find(x => !/^\d+$/.test(x.t));
+        const g = { word: t, key: fam[i], alts: stop ? [] : [PREP.has(t) ? t : fam[i]], stopKey: stop, weak: isInfinitive(t), neg: !!prevWord && prevWord.t === 'без' && toks[i - 1] === prevWord };
         const h = !stop && homo(t); if (h) g.alts.push(h);
         g.own = new Set(g.alts);                                        // своё слово весит больше, чем синоним
         gs.push(g);
@@ -913,9 +991,9 @@
       const concepts = new Map();   // корень → { weak, pseudo, name }
       gs.forEach((g, i) => {
         const r = root(i), c = concepts.get(r);
-        if (!c) concepts.set(r, { weak: !!g.weak, pseudo: !!g.pseudo, name: !!nameDocs[i] }); else { c.weak = c.weak && !!g.weak; c.name = c.name && !!nameDocs[i]; }
+        if (!c) concepts.set(r, { weak: !!g.weak, pseudo: !!g.pseudo, name: !!nameDocs[i], neg: !!g.neg }); else { c.weak = c.weak && !!g.weak; c.name = c.name && !!nameDocs[i]; c.neg = c.neg && !!g.neg; }
       });
-      const hit = new Map(), score = new Map(), near = new Map(), hits = [];
+      const hit = new Map(), score = new Map(), near = new Map(), hits = [], withBez = new Set();
       gs.forEach((g, gi) => {
         const m = new Map();   // фрагмент → [все 0, все 1, своё 0, своё 1, похожее 0, похожее 1]
         const put = (a, kind) => {
@@ -941,6 +1019,9 @@
           // кто назвал число, ищет именно его, а частые числа («4-20», «24 В») так не выделяются
           const w = (exact ? 1 : 0.6) * (rare ? 1.5 : 1);
           let h = hit.get(ci); if (!h) hit.set(ci, (h = new Map()));
+          // «без X» в вопросе и «без X» в тексте — совпадение, а не исключение
+          const bez = g.neg && [0, 1].some(f => [...x[f]].some(p => p > 0 && c.toks[f][p - 1] && c.toks[f][p - 1].t === 'без'));
+          if (bez) withBez.add(r + ':' + ci);
           const o = h.get(r); if (!o || w > o.w) h.set(r, { w, title: inTitle || (o && o.title) }); else if (inTitle) o.title = true;
           if (concepts.get(r).name) continue;     // название прибора в тексте его же документа — не слово ответа
           let s = 0;
@@ -958,11 +1039,11 @@
         const A = posOf(a), C = posOf(c);
         if (close(A[0], C[0], 3) || close(A[1], C[1], 3)) near.set(ci, (near.get(ci) || 0) + 1);
       }
-      const sumOf = (ci, pick) => { let s = 0; for (const [r, o] of hit.get(ci) || []) { const k = concepts.get(r); s += pick(k, o); } return s; };
-      const main = ci => sumOf(ci, (k, o) => (k.pseudo || k.weak ? 0 : o.w));           // предметные понятия вопроса
+      const sumOf = (ci, pick) => { let s = 0; for (const [r, o] of hit.get(ci) || []) { let k = concepts.get(r); if (k.neg && withBez.has(r + ':' + ci)) k = { ...k, neg: false }; s += pick(k, o); } return s; };
+      const main = ci => sumOf(ci, (k, o) => (k.pseudo || k.weak || k.neg ? 0 : o.w));   // предметные понятия вопроса
       const cover = ci => sumOf(ci, (k, o) => (k.name ? 0 : k.pseudo ? 0.5 * o.w : o.w));   // все, кроме названия прибора; признак неисправности — полслова
       const words = ci => sumOf(ci, k => (k.pseudo ? 0 : 1));
-      const inTitle = ci => sumOf(ci, (k, o) => (!k.pseudo && !k.name && o.title ? 1 : 0));
+      const inTitle = ci => sumOf(ci, (k, o) => (!k.pseudo && !k.name && o.title ? (k.neg ? -1 : 1) : 0));
       // раздел подходит к типу вопроса; вопрос без явного типа и без «как» («напряжение питания», «масса») — скорее про характеристики
       const fit = ci => { const t = this.chunks[ci].types; return want.size ? (t.some(x => want.has(x)) ? 2 : 0) : (!how && t.includes('spec') ? 1 : 0); };
       const note = ci => (this.chunks[ci].kind === 'note' ? 1 : 0);   // своя запись с объекта выше документа при равном совпадении
@@ -970,6 +1051,12 @@
       const named = ci => (devStr.has(this.chunks[ci].docId) && sumOf(ci, (k, o) => (k.pseudo || k.weak || k.name ? 0 : o.w)) > 0 ? devStr.get(this.chunks[ci].docId) : 0);
       const K = [...hit.keys()].map(ci => ({ ci, named: named(ci), main: main(ci), fit: fit(ci), title: inTitle(ci), note: note(ci), cover: cover(ci), near: near.get(ci) || 0, score: score.get(ci) }));
       K.sort((x, y) => y.named - x.named || y.main - x.main || y.fit - x.fit || y.title - x.title || y.note - x.note || y.cover - x.cover || y.near - x.near || y.score - x.score);
+      // первая тройка — из разных разделов: вторая часть того же раздела (длинный раздел режется на части) уступает место
+      // следующему разделу и встаёт сразу за тройкой
+      { const secKey = ci => { const c = this.chunks[ci]; return c.docId + '|' + c.parent + '|' + c.title + '|' + c.sub; };
+        const top = [], later = [], seen = new Set();
+        for (const k of K) { const key = secKey(k.ci); if (top.length < 3 && seen.has(key)) later.push(k); else { if (top.length < 3) seen.add(key); top.push(k); } }
+        if (later.length) { const head = top.slice(0, 3); K.length = 0; K.push(...head, ...later, ...top.slice(3)); } }
       const of = [...concepts.values()].filter(k => !k.pseudo).length;
       // вес группы вопроса в отрывке: понятие считается один раз; признак неисправности, глагол-инфинитив и название прибора — меньше
       // редкое слово весит больше частого («угол» больше, чем «обратная связь», которая есть в каждом разделе монтажа)

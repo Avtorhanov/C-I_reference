@@ -532,7 +532,8 @@ async function openViewer(i) {
   const words = new Set(); for (const p of x.marks) { const t = c.toks[1][p]; if (t) words.add(t.t); }
   // у PDF со сдвинутой кириллицей («Ɋɭɤɨɜɨɞɫɬɜɨ») движок ищет по починенному тексту — текстовый слой страницы чинится так же
   const d0 = docs.get(c.docId);
-  view = { x, page: c.pages[0] || 1, task: null, words, unshift: !!d0 && c.kind === 'pdf' && shiftedCyr(d0.pages) };
+  // открывается страница, где начинается отрывок (x.page), и подсвечиваются строки самого отрывка
+  view = { x, page: x.page || c.pages[0] || 1, task: null, words, unshift: !!d0 && c.kind === 'pdf' && shiftedCyr(d0.pages), passage: flat(x.passage) };
   $('#vDoc').textContent = c.docName; $('#vSec').textContent = title(c);
   $('#vText').innerHTML = E.markup(c, x.marks);
   $('#vNote').textContent = '';
@@ -542,6 +543,25 @@ async function openViewer(i) {
   if (c.kind === 'pdf' || c.kind === 'image') drawPage();
 }
 const lit = (text, words) => tokenize(text).some(t => words.has(t.t));
+// строка страницы входит в показанный отрывок: сравнение без пробелов, переносов и знаков, строка не короче 4 букв и цифр
+const flat = s => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, '');
+const inPassage = text => { const f = flat(text); return !!view.passage && f.length >= 4 && view.passage.includes(f); };
+// что подсвечивать: на странице отрывка — его строки (если нашлись), иначе — строки с найденными словами
+// у PDF с текстом по словам отдельные слова отрывка есть и в других местах страницы, поэтому берётся самый длинный участок
+// подряд идущих строк из отрывка (между ними — не больше трёх чужих)
+function passageRun(list) {
+  const ok = list.map(([t]) => (flat(t).length < 4 ? 0 : inPassage(t) ? 1 : -1));
+  let best = [0, -1, 0], i = 0;
+  while (i < ok.length) {
+    if (ok[i] !== 1) { i++; continue; }
+    let j = i, gap = 0, n = 0, end = i;
+    for (; j < ok.length; j++) { if (ok[j] === 1) { n++; gap = 0; end = j; } else if (ok[j] === -1 && ++gap > 3) break; }
+    if (n > best[2]) best = [i, end, n];
+    i = end + 1;
+  }
+  return best[2] ? list.slice(best[0], best[1] + 1).filter((x, k) => ok[best[0] + k] === 1) : [];
+}
+const pick = list => { const own = view.page === view.x.page ? passageRun(list) : []; return own.length ? own : list.filter(([t]) => lit(t, view.words)); };
 // найденное на странице: прямоугольник [x0, y0, x1, y1] или четыре угла строки под углом (8 чисел), в долях страницы
 function highlight(g, W, H, rects) {
   g.save(); g.fillStyle = 'rgba(255, 214, 10, 0.35)'; g.strokeStyle = 'rgba(240, 162, 74, 0.95)'; g.lineWidth = Math.max(2, W / 500);
@@ -565,7 +585,7 @@ async function drawPage() {
   cv.hidden = false;
   const rects = [];
   const ocrLines = d.ocrLines && d.ocrLines[p];
-  if (ocrLines) for (const l of ocrLines) if (lit(l.t, view.words)) rects.push(l.q || [l.x0, l.y0, l.x1, l.y1]);
+  if (ocrLines) for (const [, l] of pick(ocrLines.map(l => [l.t, l]))) rects.push(l.q || [l.x0, l.y0, l.x1, l.y1]);
   try {
     if (c.kind === 'image') {
       const bmp = await createImageBitmap(new Blob([buf], { type: d.mime || 'image/jpeg' }));
@@ -586,8 +606,8 @@ async function drawPage() {
     await view.task.promise;
     // подсветка найденного в тексте страницы: куски текстового слоя, где есть найденные слова
     const tc = await page.getTextContent();
-    for (const it of tc.items) {
-      if (!it.str || !it.transform || !lit(view.unshift ? unshiftCyr(it.str) : it.str, view.words)) continue;
+    const items = tc.items.filter(it => it.str && it.transform).map(it => [view.unshift ? unshiftCyr(it.str) : it.str, it]);
+    for (const [, it] of pick(items)) {
       const [x1, y1, x2, y2] = vpRect(vp, it);
       rects.push([x1 / cv.width, y1 / cv.height, x2 / cv.width, y2 / cv.height]);
     }
