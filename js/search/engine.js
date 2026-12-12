@@ -285,8 +285,12 @@
   const MDHEAD = /^#{1,6}\s+(.{2,120})$/u;              // «## Заголовок»: так помечены строки крупным шрифтом из PDF и заголовки в TXT/MD
   // распознанный текст: номер раздела без пробела («2.2Монтаж»), скобки подзаголовка читаются как «[Зарядка)»
   const HEAD_OCR = /^(\d{1,2}(?:\.\d{1,2}){0,3})\.?([A-ZА-ЯЁ][a-zа-яёА-ЯЁ]{2,}[^.!?:;,]{0,68})$/u;
-  // номер после текста, как его отдаёт pdf.js у части английских руководств: «Spare parts10.2.», «Auto / Manual8.4.»
-  const HEAD_TAIL = /^([A-ZА-ЯЁ][^.!?:;,]{1,80}?)\s?(\d{1,2}(?:\.\d{1,2}){0,3})\.$/u;
+  // раздел-перечень кодов («## 9. Перечень кодов», «Коды ошибок»): строки «57 Контур…» под ним — строки таблицы, не заголовки
+  const CODES_TITLE = /(^|[^\p{L}])(код|коды|кодов|ошибк|ошибок|неисправност|сообщени|диагностик|error|alarm|fault|diagnos)/iu;
+  // номер после текста, как его отдаёт pdf.js у части английских руководств: «Spare parts10.2.», «Auto / Manual8.4.»;
+  // через пробел — только номер с точкой («Spare parts 10.2.»); в тексте до номера цифр нет: «Коды 14/15 имеют приоритет перед
+  // 8/ 9/ 10/ 11.» и «Код 22 имеет приоритет перед кодом 14.» — примечания, а не заголовки
+  const HEAD_TAIL = /^([A-ZА-ЯЁ][^.!?:;,\d/]{1,80}?)(\s?)(\d{1,2}(?:\.\d{1,2}){0,3})\.$/u;
   const SUB = /^[【\[]\s*([^】\])]*[А-Яа-яЁё][^】\])]*)[】\])]/u;
   const SUB_OCR = /^[【\[{]\s*([А-ЯЁA-Z][^】\]})]{2,60}?)\s*[】\]})]?$/u;     // «{Клапан не перемещается]», «[Автоколебания» без скобки
   // «Приложение А. Сертификат…», «ПРИЛОЖЕНИЕ Б (обязательное)», «Приложение 1 Схемы»; «Приложение Б содержит…» — текст, а не заголовок
@@ -315,11 +319,13 @@
   // стоит у края ещё хотя бы на двух страницах; в строке не меньше двух слов, одно — от четырёх букв («Рисунок 61» — подпись,
   // а не колонтитул). Первое вхождение сохраняется — это может быть сам заголовок главы («16 Корректировка нуля…»), который
   // потом повторяется вверху страниц; кроме строк с адресом сайта или годом («Октябрь 2025 Rosemount 3051», «www.Emerson.com»).
+  // Крупный нумерованный заголовок («## 9. Перечень кодов») колонтитулом не бывает, даже если вверху страниц те же слова.
   const edgeKey = l => l.replace(/^#+\s*/, '').toLowerCase().replace(/ё/g, 'е').match(/\p{L}+/gu);
+  // У «Приложение К1», «Приложение К2», «ПРИЛОЖЕНИЕ К3» ключ свой (с буквой и номером): разные приложения — не колонтитул.
   function edgeDrop(pl) {
     const edges = pl.map(ls => { const idx = ls.map((x, k) => k).filter(k => !/^[\d\s\-–—/]{1,9}$/.test(ls[k].l)); return new Set(idx.slice(0, 3).concat(idx.slice(-3))); });
     const cnt = new Map(), keyAt = pl.map((ls, i) => new Map());
-    pl.forEach((ls, i) => { const seen = new Set(); for (const k of edges[i]) { const w = edgeKey(ls[k].l); if (!w || w.length < 2 || !w.some(x => x.length >= 4) || ls[k].l.length > 120) continue; const key = w.sort().join(' '); keyAt[i].set(k, key); if (!seen.has(key)) { seen.add(key); cnt.set(key, (cnt.get(key) || 0) + 1); } } });
+    pl.forEach((ls, i) => { const seen = new Set(); for (const k of edges[i]) { const w = edgeKey(ls[k].l); if (!w || w.length < 2 || !w.some(x => x.length >= 4) || ls[k].l.length > 120 || /^#+\s*\d{1,2}(\.\d{1,2})*\.?\s/.test(ls[k].l)) continue; const key = isAppendix(ls[k].l) ? ls[k].l.toLowerCase().replace(/\s+/g, ' ') : w.sort().join(' '); keyAt[i].set(k, key); if (!seen.has(key)) { seen.add(key); cnt.set(key, (cnt.get(key) || 0) + 1); } } });
     const kept = new Set();
     return pl.map((ls, i) => ls.filter((x, k) => {
       const key = keyAt[i].get(k); if (!key || cnt.get(key) < 3) return true;
@@ -333,7 +339,7 @@
     const thr = Math.max(3, Math.ceil(pl.length * 0.5));
     if (pl.length >= 3) pl = edgeDrop(pl);
     return pl.map(ls => ls.filter((x, k) =>
-      !/^[\d\s\-–—/]{1,9}$/.test(x.l) &&                                         // номер страницы
+      !(/^[\d\s\-–—/]{1,9}$/.test(x.l) && (k < 2 || k >= ls.length - 2)) &&     // номер страницы — у края; внутри страницы это номер кода («50»)
       !TOC.test(x.l) &&                                                          // строка оглавления
       !(k > 0 && k + 1 < ls.length && x.l.length < 120 && TOC.test(ls[k - 1].l) && TOC.test(ls[k + 1].l)) &&   // её перенос: «18.6 Очистка … (для»
       !(pl.length >= 3 && x.l.length < 120 && (cnt.get(key(x)) || 0) >= thr)));   // колонтитул
@@ -366,17 +372,35 @@
   // в цепочку не попадают и остаются текстом. Строка, такая же, как принятый заголовок, в начале страницы — колонтитул главы
   // («16 Корректировка нуля…» вверху каждой страницы главы 16): она выбрасывается, и шаги 16.1 на следующей странице остаются в 16.1.
   // Ответ: «страница:строка» → найденный заголовок, null — текст, 'drop' — колонтитул.
+  // Главы с римскими номерами («I. Краткое описание», «II. Монтаж», «III. Установка параметров»), под которыми нумерация
+  // разделов начинается заново («1. Проектирование трубопроводов» во II): номер раздела считается вместе с номером главы
+  // (II.1 идёт после I.8), раздел помнит свою главу (h.romT). Так — если в документе не меньше двух таких глав.
+  const ROMAN = /^(I{1,3}|IV|VI{0,3}|IX|X)\.\s*([A-ZА-ЯЁ][^.!?:;,]{1,70})$/u;
+  const ROMAN_V = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10 };
   function headPlan(pages) {
-    const cands = []; let total = 0;
+    const cands = []; let total = 0, inCodes = false;
+    const romSeen = new Set(); pages.forEach(ls => ls.forEach(x => { if (x.o !== 2) { const r = ROMAN.exec(x.l.replace(/^#+\s*/, '').trim()); if (r) romSeen.add(r[1]); } }));
+    const roman = romSeen.size >= 2; let rom = 0, romT = '';
     pages.forEach((ls, i) => ls.forEach((x, j) => {
       const g = total++;
       if (x.o === 2) return;
       const md = MDHEAD.exec(x.l), line = md ? md[1].trim() : x.l;
-      let h = HEAD.exec(line) || (x.o ? HEAD_OCR.exec(line) : null);
-      if (!h) { const t = HEAD_TAIL.exec(line); if (t && (!/\s$/.test(t[1]) || t[2].includes('.'))) h = [line, t[2], t[1].trim()]; }
+      // после крупного заголовка списка кодов («9. Перечень кодов», «Коды ошибок») строки «57 Контур регулирования…» —
+      // строки таблицы, а не разделы; список кончается на следующем крупном заголовке
+      if (md) inCodes = CODES_TITLE.test(line);
+      else if (inCodes && /^\d{1,3}\*?\s/.test(line)) return;
+      const r = roman ? ROMAN.exec(line) : null;
+      if (r) {
+        rom = ROMAN_V[r[1]]; romT = r[1] + '. ' + r[2].trim();
+        cands.push({ key: i + ':' + j, j, g, h: [line, r[1] + '.', r[2]], num: [rom], t: romT.toLowerCase() }); return;
+      }
+      // крупный «## 7. Описание единицы измерения расхода:» — заголовок и с двоеточием в конце
+      let h = HEAD.exec(line) || (x.o ? HEAD_OCR.exec(line) : null) || (md && /:$/.test(line) ? HEAD.exec(line.slice(0, -1).trim()) : null);
+      if (!h) { const t = HEAD_TAIL.exec(line); if (t && (!t[2] || t[3].includes('.'))) h = [line, t[3], t[1].trim()]; }
       // номер с ведущим нулём в части («3.01.10», «2.02.01») — код меню или параметра, а не номер раздела
       if (h && (/(^|\.)0\d/.test(h[1]) || notHeading(line, true))) return;
-      if (h) cands.push({ key: i + ':' + j, j, g, h, num: h[1].split('.').map(Number), t: (h[1] + ' ' + h[2].trim()).toLowerCase() });
+      if (h && roman) h.romT = romT;
+      if (h) cands.push({ key: i + ':' + j, j, g, h, num: (roman ? [rom] : []).concat(h[1].split('.').map(Number)), t: (h[1] + ' ' + h[2].trim()).toLowerCase() });
     }));
     const n = cands.length, keep = new Set();
     // строка оглавления с номером страницы в конце («12.2 Измерение тремя лучами 53») весит совсем мало
@@ -388,7 +412,8 @@
         best[k] = cands[k].w; prev[k] = -1;
         for (let m = 0; m < k; m++) {   // при равенстве — более ранний: настоящий заголовок главы, а не её колонтитул
           const a = cands[m].num, b = cands[k].num;
-          if (best[m] + cands[k].w > best[k] && b[0] - a[0] <= 4 && numLess(a, b)) { best[k] = best[m] + cands[k].w; prev[k] = m; }
+          const d = roman && a[0] === b[0] && a.length > 1 ? 1 : 0;   // в той же римской главе — по номеру раздела
+          if (best[m] + cands[k].w > best[k] && (b[d] || 0) - (a[d] || 0) <= 4 && numLess(a, b)) { best[k] = best[m] + cands[k].w; prev[k] = m; }
         }
       }
       let end = -1; for (let k = 0; k < n; k++) if (end < 0 || best[k] >= best[end]) end = k;
@@ -410,9 +435,12 @@
     pages.forEach((ls, i) => ls.forEach((x, j) => {
       const pk = plan.get(i + ':' + j);
       if (pk === 'drop') return;                                               // колонтитул главы
-      const l = x.l, mdr = x.o === 2 ? null : MDHEAD.exec(l), line = mdr ? mdr[1].trim() : l, md0 = mdr && !(pk === undefined && notHeading(line, false)) ? mdr : null;
-      const h = pk || null, md = pk === null ? null : md0;                    // номер не по порядку — пункт списка или строка таблицы
-      const app = !h && !md && pk === undefined && x.o !== 2 && isAppendix(line);
+      const l = x.l, mdr = x.o === 2 ? null : MDHEAD.exec(l), line = mdr ? mdr[1].trim() : l;
+      // «## …» на всю ширину строки без точки в конце, а следующая строка — со строчной буквы: это абзац, набранный крупно, а не заголовок
+      const para = mdr && line.length >= 65 && !/[.:!?]$/.test(line) && ls[j + 1] && /^(?:#+\s*)?\p{Ll}/u.test(ls[j + 1].l);
+      const md0 = mdr && !para && !(pk === undefined && notHeading(line, false)) ? mdr : null;
+      // номер не по порядку — пункт списка или строка таблицы; «## Приложение 1» — приложение, а не подзаголовок
+      const h = pk || null, app = !h && pk === undefined && x.o !== 2 && isAppendix(line), md = pk === null || app ? null : md0;
       if (h || md || app) {
         const t = h ? h[1] + ' ' + h[2].trim() : line;
         if (md && !h && cur && cur.md === 1 && !cur.lines.length) { cur.title += ' ' + t; cur.md = 2; heads++; return; }   // заголовок в две строки
@@ -420,14 +448,21 @@
           // подраздел «3.1 …» помнит свой раздел «3 Настройка»
           // ненумерованный подзаголовок («Дроссель и Auto/Manual») лежит в последнем нумерованном разделе
           let parent = '';
-          if (h) { const n = h[1]; nums.set(n, t); lastNum = t; if (n.includes('.')) parent = nums.get(n.slice(0, n.lastIndexOf('.'))) || ''; }
-          else if (app) lastNum = '';
+          if (h) { const n = h[1]; nums.set(n, t); lastNum = t; if (/\d\.\d/.test(n)) parent = nums.get(n.slice(0, n.lastIndexOf('.'))) || ''; else if (h.romT && h.romT !== t) parent = h.romT; }
+          else if (app) lastNum = t;
           else parent = lastNum;
-          open(t, '', i + 1, parent); cur.md = h || app ? 0 : 1; heads++; return;
+          open(t, '', i + 1, parent); cur.md = h || app ? 0 : 1; cur.app = app ? 1 : 0; heads++; return;
         }
         // третья крупная строка подряд — уже не заголовок, а текст
       }
-      const s = x.o === 2 ? null : SUB.exec(l) || (x.o ? SUB_OCR.exec(l) : null);
+      // «ПРИЛОЖЕНИЕ К2 / (обязательное) / Коды ошибок» (ГОСТ 2.105): пометка и название — часть заголовка приложения
+      if (cur && cur.app && !cur.lines.length) {
+        if (/^\((?:обязательное|рекомендуемое|справочное|информационное)\)$/iu.test(l.trim())) { cur.title += ' ' + l.trim(); return; }
+        cur.app = 0;
+        if (x.o !== 2 && l.length <= 80 && /^[А-ЯЁA-Z]/u.test(l) && !/[.:;,]$/.test(l) && !/^(?:Таблица|Рисунок|Рис\.)\s/u.test(l)) { cur.title += ' ' + l.trim(); return; }
+      }
+      // «[…]» — подзаголовок только в распознанном тексте; в тексте PDF это значение по умолчанию («[нормальное]») или размер
+      const s = x.o === 2 ? null : (l[0] === '【' || x.o ? SUB.exec(l) : null) || (x.o ? SUB_OCR.exec(l) : null);
       if (s) { if (!cur) open('', s[1].trim(), i + 1); else if (cur.lines.length) open(cur.title, s[1].trim(), i + 1, cur.parent); else cur.sub = s[1].trim(); }   // 【Не включается】 сразу под заголовком
       if (!cur) open('', '', i + 1);
       cur.lines.push({ p: i + 1, l: line, o: x.o });
