@@ -35,6 +35,7 @@ const SETS = [
   ['gaz',                   'tests/vygruzki/vtorichka.json',     'tests/voprosy-gazoanalizatory.json'],
   ['gaz-kontrol',           'tests/vygruzki/vtorichka.json',     'tests/voprosy-gazoanalizatory-kontrol.json'],
   ['toir',                  'tests/vygruzki/biblioteka.json',    'tests/voprosy-biblioteka-toir.json'],
+  ['toir-kontrol',          'tests/vygruzki/biblioteka.json',    'tests/voprosy-biblioteka-toir-kontrol.json'],
 ];
 
 if (save) fs.mkdirSync(ITOG, { recursive: true });
