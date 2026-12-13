@@ -4,8 +4,10 @@
      node tests/vse.js            прогнать все наборы и сравнить с tests/itog/ (эталон в репозитории)
      node tests/vse.js --save     прогнать и записать результат как новый эталон (после принятой правки)
      node tests/vse.js -v         показать подробный вывод check.js по наборам, где что-то изменилось
-   Наборы с руководствами ЭРИС, АТОМ и FNIRSI сюда не входят: самих руководств в репозитории нет,
-   они проверяются по выгрузке библиотеки: node tests/check.js --lib vygruzka.json --q tests/voprosy-gazoanalizatory.json
+   Наборы по реальным руководствам (газоанализаторы ЭРИС и АТОМ, «Библиотека ТОиР») идут, только если
+   выгрузка лежит в tests/vygruzki/ (папка в .gitignore: руководств и выгрузок в репозитории нет).
+   Выгрузку делает tools/vygruzka.js; нет файла — набор пропускается с пометкой.
+   FNIRSI сюда не входит: его руководства нет и во «Вторичке».
    Файл: tests/vse.js. */
 'use strict';
 const fs = require('fs');
@@ -29,11 +31,17 @@ const SETS = [
   ['foto-osnovnoj',         'tests/fixtures/obekt-ocr-foto.json', 'tests/voprosy.json'],
   ['foto-obekt',            'tests/fixtures/obekt-ocr-foto.json', 'tests/voprosy-obekt.json'],
   ['foto-obekt-kontrol',    'tests/fixtures/obekt-ocr-foto.json', 'tests/voprosy-obekt-kontrol.json'],
+  // по выгрузкам реальных руководств, если они есть в tests/vygruzki/
+  ['gaz',                   'tests/vygruzki/vtorichka.json',     'tests/voprosy-gazoanalizatory.json'],
+  ['gaz-kontrol',           'tests/vygruzki/vtorichka.json',     'tests/voprosy-gazoanalizatory-kontrol.json'],
+  ['toir',                  'tests/vygruzki/biblioteka.json',    'tests/voprosy-biblioteka-toir.json'],
+  ['toir-kontrol',          'tests/vygruzki/biblioteka.json',    'tests/voprosy-biblioteka-toir-kontrol.json'],
 ];
 
 if (save) fs.mkdirSync(ITOG, { recursive: true });
 let totalBetter = 0, totalWorse = 0;
 for (const [name, lib, q] of SETS) {
+  if (!fs.existsSync(path.join(ROOT, lib))) { console.log(`${name.padEnd(20)} пропущен: нет ${lib}`); continue; }
   const base = path.join(ITOG, name + '.json');
   const args = [path.join(__dirname, 'check.js'), '--lib', lib, '--q', q];
   if (save) args.push('--save', base);
