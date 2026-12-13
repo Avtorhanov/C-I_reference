@@ -1,0 +1,355 @@
+/* Библиотека справочника — ядро без интерфейса.
+   Хранение на устройстве (IndexedDB «toir-poisk», та же база, что у стенда poisk.html), чтение PDF, фото и текста,
+   распознавание сканов и картинок в фоне (js/ocr/ocr.js), словарь синонимов, выгрузка текста для tests/check.js.
+   О ходе работы сообщает событиями: on('status', (текст, вид)), on('ocr', (текст | null, доля)), on('change').
+   Служебные поля материала (модель данных не меняют): section — раздел, device — прибор (название),
+   note — заметка или неисправность ({ type: 'note' | 'fault', ... }).
+   Чтение PDF и очередь распознавания перенесены из poisk.html без изменений логики.
+   Файл: js/biblioteka.js. Нужны js/search/engine.js и pdf.js (window.pdfjsLib); js/ocr/ocr.js — по желанию. */
+(function () {
+  'use strict';
+  const { Engine, DEFAULT_SYNONYMS, SYNONYMS_VERSION, cleanOcr } = window.OfflineSearch;
+  const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const E = new Engine(), docs = new Map(), files = new Map(), pdfCache = new Map();
+  const PDF = () => { const L = window.pdfjsLib; if (L && L.GlobalWorkerOptions && !L.GlobalWorkerOptions.workerSrc) L.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; return L; };
+  const OCR = () => window.PageOCR;
+  let db = null;
+
+  /* события */
+  const subs = {};
+  const on = (ev, fn) => { (subs[ev] = subs[ev] || []).push(fn); };
+  const emit = (ev, ...a) => (subs[ev] || []).forEach(fn => { try { fn(...a); } catch (e) { console.error(e); } });
+  const status = (msg, kind) => emit('status', msg, kind);
+  let soon = 0;
+  const changed = () => emit('change');
+  const changedSoon = () => { if (!soon) soon = setTimeout(() => { soon = 0; changed(); }, 1500); };
+
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+  /* хранение в браузере */
+  function idbOpen() { return new Promise((res, rej) => { try { const r = indexedDB.open('toir-poisk', 1); r.onupgradeneeded = () => { r.result.createObjectStore('docs', { keyPath: 'id' }); r.result.createObjectStore('files'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }); }
+  function idb(store, mode, fn) { return new Promise((res, rej) => { const t = db.transaction(store, mode), q = fn(t.objectStore(store)); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); }
+  async function save(doc, buf) { if (!db) return false; try { await idb('docs', 'readwrite', s => s.put(doc)); if (buf) await idb('files', 'readwrite', s => s.put(buf, doc.id)); return true; } catch (e) { return false; } }
+  async function fileOf(id) { if (files.has(id)) return files.get(id); if (!db) return null; try { const b = await idb('files', 'readonly', s => s.get(id)); if (b) files.set(id, b); return b || null; } catch (e) { return null; } }
+  function pdfOf(id, buf) { let pp = pdfCache.get(id); if (!pp) { pp = PDF().getDocument({ data: new Uint8Array(buf.slice(0)) }).promise; pdfCache.set(id, pp); } return pp; }
+
+  /* чтение PDF: текст по страницам; строки крупнее основного шрифта помечаются «## » — по ним документ режется на разделы.
+     Заодно — какие страницы распознавать: без текста (скан), с крупными картинками или почти без текста (схемы, рисунки). */
+  async function pdfText(buf, name) {
+    const task = PDF().getDocument({ data: new Uint8Array(buf.slice(0)) }), pdf = await task.promise, pages = [], sizes = new Map(), plan = [], lineY = [];
+    try {
+      for (let i = 1; i <= pdf.numPages; i++) {
+        status(`«${name}»: страница ${i} из ${pdf.numPages}`);
+        const page = await pdf.getPage(i), tc = await page.getTextContent(), vp1 = page.getViewport({ scale: 1 });
+        let t = '', ly = null, lx = null, ln = 0; const hs = [], ys = [];
+        for (const it of tc.items) {
+          if (typeof it.str !== 'string') continue;
+          const x = it.transform ? it.transform[4] : 0, y = it.transform ? it.transform[5] : 0;
+          if (ly !== null && Math.abs(y - ly) > 2) { if (t && !t.endsWith('\n')) { t += '\n'; ln++; } }
+          else if (lx !== null && x - lx > 1.5 && it.str && t && !/\s$/.test(t) && !/^\s/.test(it.str)) t += ' ';
+          t += it.str;
+          if (ys[ln] === undefined && it.str.trim() && it.transform) ys[ln] = Math.round(1000 * vp1.convertToViewportPoint(x, y)[1] / vp1.height) / 1000;
+          const h = Math.round(it.height || (it.transform ? Math.hypot(it.transform[2], it.transform[3]) : 0)), n = it.str.trim().length;
+          if (n && h) { hs[ln] = Math.max(hs[ln] || 0, h); sizes.set(h, (sizes.get(h) || 0) + n); }
+          if (it.hasEOL) { t += '\n'; ln++; }
+          if (it.str || !it.hasEOL) { ly = y; lx = x + (it.width || 0); }
+        }
+        const chars = t.replace(/\s/g, '').length;
+        if (chars < 40) plan.push({ p: i - 1, kind: 'scan' });
+        else if (chars < 200) plan.push({ p: i - 1, kind: 'figure' });
+        else if (chars < 3000) { try { if (await imageCover(page) >= 0.2) plan.push({ p: i - 1, kind: 'figure' }); } catch (e) {} }
+        pages.push({ t, hs }); lineY.push(ys); page.cleanup();
+      }
+    } finally { task.destroy(); }
+    return { pages: markHeadings(pages, sizes), plan, lineY };
+  }
+  // доля страницы под картинками: по списку команд рисования (картинка рисуется в единичный квадрат текущей матрицы)
+  async function imageCover(page) {
+    const ops = await page.getOperatorList(), O = PDF().OPS, vp = page.getViewport({ scale: 1 }), stack = [];
+    let m = [1, 0, 0, 1, 0, 0], area = 0;
+    const mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+    const IMG = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintImageXObjectRepeat, O.paintJpegXObject].filter(x => x !== undefined));
+    for (let i = 0; i < ops.fnArray.length; i++) {
+      const fn = ops.fnArray[i], a = ops.argsArray[i];
+      if (fn === O.save) stack.push(m);
+      else if (fn === O.restore) m = stack.pop() || [1, 0, 0, 1, 0, 0];
+      else if (fn === O.transform) m = mul(m, a);
+      else if (fn === O.paintFormXObjectBegin) { stack.push(m); if (a && a[0] && a[0].length === 6) m = mul(m, a[0]); }
+      else if (fn === O.paintFormXObjectEnd) m = stack.pop() || [1, 0, 0, 1, 0, 0];
+      else if (IMG.has(fn)) area += Math.abs(m[0] * m[3] - m[1] * m[2]);
+    }
+    return Math.min(1, area / (vp.width * vp.height));
+  }
+  function markHeadings(pages, sizes) {
+    let body = 0, most = 0;
+    for (const [h, n] of sizes) if (n > most) { most = n; body = h; }                        // основной шрифт — им набрано больше всего текста
+    const head = (l, h) => body > 0 && h >= body * 1.2 && l.length >= 3 && l.length <= 90 && /\p{L}\p{L}/u.test(l) && !/[,;]$/.test(l) && !l.startsWith('#');
+    let all = 0, heads = 0, hchars = 0;
+    for (const p of pages) p.t.split('\n').forEach((l, i) => { const x = l.trim(); all += x.length; if (x && head(x, p.hs[i] || 0)) { heads++; hchars += x.length; } });
+    const use = heads > 0 && (heads <= 3 || hchars <= all * 0.3);                            // крупного текста слишком много — это не заголовки
+    return pages.map(p => (use ? p.t.split('\n').map((l, i) => (l.trim() && head(l.trim(), p.hs[i] || 0) ? '## ' + l.trim() : l)).join('\n') : p.t));
+  }
+  const isImage = f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(f.name);
+  // прямоугольник в координатах PDF → пиксели холста (через точки: так работает и в новых версиях pdf.js)
+  function vpRect(vp, it) {
+    const x = it.transform[4], y = it.transform[5], w = it.width || 0, h = it.height || Math.hypot(it.transform[2], it.transform[3]);
+    const a = vp.convertToViewportPoint(x, y), b = vp.convertToViewportPoint(x + w, y + h);
+    return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+  }
+
+  /* добавление файлов: meta — { section, device }; onDoc(doc) вызывается для каждого добавленного материала */
+  async function addFiles(list, meta = {}, onDoc) {
+    let queued = 0; const added = [];
+    for (const f of list) {
+      const isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf', img = !isPdf && isImage(f);
+      try {
+        let pages, buf = null, plan = [], lineY = null;
+        if (isPdf) {
+          if (!PDF()) throw new Error('модуль чтения PDF не загрузился. Откройте приложение один раз при интернете');
+          status(`Читаю «${f.name}»…`); buf = await f.arrayBuffer(); ({ pages, plan, lineY } = await pdfText(buf, f.name));
+        } else if (img) { buf = await f.arrayBuffer(); pages = ['']; plan = [{ p: 0, kind: 'photo' }]; }
+        else pages = [await f.text()];
+        const name = f.name === 'image.jpg' || /^camera/i.test(f.name) ? 'Фото ' + new Date().toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : f.name.replace(/\.[^.]+$/, '');
+        const doc = { id: uid(), name, kind: isPdf ? 'pdf' : img ? 'image' : 'text', pages, added: Date.now(), size: f.size };
+        if (meta.section) doc.section = meta.section;
+        if (meta.device) doc.device = meta.device;
+        if (img) doc.mime = f.type || 'image/jpeg';
+        if (lineY) doc.lineY = lineY;
+        if (plan.length) { doc.ocr = pages.map(() => ''); doc.ocrLines = pages.map(() => null); doc.ocrPlan = plan; }
+        if (onDoc) { try { onDoc(doc); } catch (e) { console.error(e); } }
+        docs.set(doc.id, doc); E.addDoc(doc); if (buf) files.set(doc.id, buf);
+        const kept = await save(doc, buf);
+        added.push(doc);
+        if (plan.length && OCR()) { for (const j of plan) enqueue(doc.id, j.p, j.kind); queued += plan.length; }
+        const scans = plan.filter(j => j.kind === 'scan').length, figs = plan.length - scans;
+        const what = img ? (OCR() ? 'фото — распознаю текст' : 'фото') : isPdf ? `${pages.length} стр.${scans ? `, сканов ${scans}` : ''}${figs ? `, страниц с картинками ${figs}` : ''}` : '';
+        status(`«${doc.name}» добавлен${what ? ': ' + what : ''}.${plan.length && !OCR() ? ' Распознавания здесь нет — фото и сканы ищутся по названию.' : ''}${kept ? '' : ' Сохранить на устройстве не удалось — после закрытия добавьте заново.'}`, kept ? 'ok' : 'warn');
+        changed();
+      } catch (e) { status(`Не удалось прочитать «${f.name}»: ${e.message || e}`, 'err'); }
+    }
+    changed();
+    if (queued) runQueue();
+    return added;
+  }
+
+  /* заметка и неисправность: note = { type: 'note', title, text } | { type: 'fault', desc, fix, tools, safety, cond } */
+  const line1 = s => String(s || '').trim().split('\n')[0].slice(0, 80);
+  function noteText(n, device) {
+    if (n.type === 'fault') return [
+      device ? 'Прибор: ' + device : '', 'Неисправность: ' + (n.desc || '').trim(),
+      'Устранение и причины: ' + ((n.fix || '').trim() || 'не найдено'),
+      n.tools ? 'Инструменты и запчасти: ' + n.tools.trim() : '', n.safety ? 'Меры безопасности: ' + n.safety.trim() : '',
+      n.cond ? 'Условия эксплуатации: ' + n.cond.trim() : ''].filter(Boolean).join('\n');
+    return [(n.text || '').trim(), device ? 'Прибор: ' + device : ''].filter(Boolean).join('\n');
+  }
+  function noteName(n) { return n.type === 'fault' ? line1(n.desc) || 'Неисправность' : (n.title || '').trim() || line1(n.text) || 'Заметка'; }
+  async function saveNote(n, meta = {}, id) {
+    const doc = id && docs.get(id) ? docs.get(id) : { id: uid(), kind: 'note', added: Date.now() };
+    doc.note = n; doc.name = noteName(n);
+    doc.section = meta.section || undefined; doc.device = meta.device || undefined;
+    doc.pages = [noteText(n, doc.device)]; doc.changed = Date.now();
+    docs.set(doc.id, doc); E.addDoc(doc);
+    const kept = await save(doc); changed();
+    return { doc, kept };
+  }
+
+  /* правка и удаление */
+  async function update(doc, reindex) {
+    if (doc.kind === 'note' && doc.note) doc.pages = [noteText(doc.note, doc.device)], reindex = true;
+    if (reindex) E.addDoc(doc);
+    const kept = await save(doc); changed(); return kept;
+  }
+  async function remove(id) {
+    docs.delete(id); files.delete(id); pdfCache.delete(id); E.removeDoc(id);
+    for (let i = queue.length - 1; i >= 0; i--) if (queue[i].id === id) queue.splice(i, 1);
+    if (db) { try { await idb('docs', 'readwrite', s => s.delete(id)); await idb('files', 'readwrite', s => s.delete(id)); } catch (err) {} }
+    changed();
+  }
+  // возврат удалённого (кнопка «Вернуть»): файл держится в памяти, пока не закрыто приложение
+  async function restore(doc, buf) {
+    docs.set(doc.id, doc); E.addDoc(doc); if (buf) files.set(doc.id, buf);
+    await save(doc, buf); changed();
+  }
+
+  /* распознавание в фоне: очередь страниц. Сначала сканы (Tesseract), потом фото и картинки (PP-OCRv5),
+     в конце — сканы, которые Tesseract прочитал неуверенно (ещё раз PP-OCRv5): движок меняется реже, памяти нужно меньше. */
+  const ENG_KEY = 'toir-ocr-engine';
+  let engPref = 'auto'; try { engPref = localStorage.getItem(ENG_KEY) || 'auto'; } catch (e) {}
+  const queue = []; let running = false, stopToken = 0, doneCount = 0, totalCount = 0, currentId = null, okCount = 0, errCount = 0, fellBack = '', lastMsg = '';
+  const order = j => (j.engine === 'pp' ? 2 : j.kind === 'scan' ? 0 : 1);
+  function enqueue(id, p, kind, engine) {
+    if (queue.some(j => j.id === id && j.p === p && j.engine === engine)) return null;
+    const j = { id, p, kind, engine }; queue.push(j); totalCount++;
+    queue.sort((a, b) => order(a) - order(b));
+    return j;
+  }
+  function ocrBar(msg, frac) { lastMsg = msg || ''; emit('ocr', msg, Math.max(0, Math.min(1, frac || 0))); }
+  async function pageCanvas(doc, p) {
+    // страница PDF или фото → холст для распознавания; у PDF ещё рамки строк текстового слоя (их распознавать не нужно)
+    const buf = await fileOf(doc.id); if (!buf) throw new Error('файл не найден в хранилище');
+    if (doc.kind === 'image') {
+      const bmp = await createImageBitmap(new Blob([buf], { type: doc.mime || 'image/jpeg' }));
+      return { src: bmp, boxes: [], done: () => bmp.close && bmp.close() };
+    }
+    const pdf = await pdfOf(doc.id, buf);
+    const page = await pdf.getPage(p + 1), v1 = page.getViewport({ scale: 1 });
+    const s = Math.min(2200 / v1.width, Math.sqrt(9e6 / (v1.width * v1.height))), vp = page.getViewport({ scale: s });
+    const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: g, viewport: vp }).promise;
+    const tc = await page.getTextContent(), boxes = [];
+    for (const it of tc.items) {
+      if (!it.str || !it.str.trim() || !it.transform) continue;
+      const [x1, y1, x2, y2] = vpRect(vp, it);
+      boxes.push([x1 / c.width, y1 / c.height, x2 / c.width, y2 / c.height]);
+    }
+    page.cleanup();
+    return { src: c, boxes, done: () => { c.width = c.height = 0; } };
+  }
+  // строка распознанного текста, которая лежит на тексте страницы (его и так видно поиску), отбрасывается
+  function overText(l, boxes) {
+    const area = Math.max(1e-9, (l.x1 - l.x0) * (l.y1 - l.y0)); let cover = 0;
+    for (const b of boxes) { const w = Math.min(l.x1, b[2]) - Math.max(l.x0, b[0]), h = Math.min(l.y1, b[3]) - Math.max(l.y0, b[1]); if (w > 0 && h > 0) cover += w * h; }
+    return cover / area >= 0.5;
+  }
+  async function runQueue() {
+    if (running || !OCR()) return;
+    running = true; const token = ++stopToken;
+    try {
+      while (queue.length && token === stopToken) {
+        const j = queue.shift(), doc = docs.get(j.id); currentId = j.id;
+        if (!doc || !doc.ocrPlan) { doneCount++; continue; }
+        const plan = doc.ocrPlan.find(x => x.p === j.p); if (!plan || (plan.done && !j.engine && !j.force)) { doneCount++; continue; }
+        const head = `«${doc.name}»${doc.kind === 'pdf' ? `, с. ${j.p + 1}` : ''}`, base = doneCount / Math.max(1, totalCount);
+        ocrBar(`Распознаю ${head}…`, base);
+        let pc = null;
+        try {
+          pc = await pageCanvas(doc, j.p);
+          const t0 = performance.now();
+          const res = await OCR().recognize(pc.src, {
+            kind: j.kind, engine: j.engine || engPref, switchOk: false, abort: () => token !== stopToken,
+            stage: t => ocrBar(`${head}: ${t.replace(/…$/, '')}…`, base), progress: v => ocrBar(lastMsg, base + v / Math.max(1, totalCount))
+          });
+          if (token !== stopToken) break;
+          let lines = res.lines;
+          if (j.kind === 'figure') lines = lines.filter(l => !overText(l, pc.boxes));
+          lines = lines.map(l => ({ ...l, t: cleanOcr(l.t).trim() })).filter(l => l.t);
+          doc.ocr[j.p] = lines.map(l => l.t).join('\n'); doc.ocrLines[j.p] = lines;
+          if (j.kind === 'figure' && lines.length && doc.lineY && doc.lineY[j.p]) {
+            // текст картинки встаёт после последней строки страницы, которая стоит выше картинки
+            const top = Math.min(...lines.map(l => l.y0)), ys = doc.lineY[j.p];
+            let k = 0; ys.forEach((y, n) => { if (y !== null && y !== undefined && y <= top) k = n + 1; });
+            (doc.ocrAt = doc.ocrAt || [])[j.p] = k;
+          }
+          Object.assign(plan, { done: true, engine: res.engine, conf: res.conf, sec: Math.round((performance.now() - t0) / 100) / 10 });
+          if (res.weak) enqueue(doc.id, j.p, j.kind, 'pp');           // Tesseract прочитал неуверенно — ещё раз PP-OCRv5 в конце очереди
+          if (res.fallback) fellBack = res.engine === 'pp' ? 'Tesseract не запустился — читает PP-OCRv5.' : 'PP-OCRv5 не запустился — читает Tesseract.';
+          okCount++;
+          E.addDoc(doc); await save(doc);
+        } catch (e) {
+          if (token !== stopToken) break;
+          console.warn('ТОиР: распознавание', e);
+          Object.assign(plan, { done: true, error: String(e.message || e) });
+          errCount++;
+          status(`${head}: распознать не получилось — ${e.message || e}`, 'warn');
+          await save(doc);
+        } finally { if (pc) pc.done(); }
+        doneCount++;
+        changedSoon();
+      }
+    } finally {
+      running = false; currentId = null;
+      if (token === stopToken) {
+        ocrBar(null);
+        if (okCount || errCount) status(`${okCount ? `Распознано страниц и фото: ${okCount}. Текст ищется вместе с остальным.` : ''}${errCount ? ` Не распознано: ${errCount} — «Распознать» в карточке повторит.` : ''}${fellBack ? ' ' + fellBack : ''}`.trim(), errCount ? 'warn' : 'ok');
+        doneCount = totalCount = okCount = errCount = 0; fellBack = '';
+      }
+      changed();
+    }
+  }
+  function stopOcr() {
+    stopToken++; queue.length = 0; doneCount = totalCount = okCount = errCount = 0; running = false;
+    if (OCR()) OCR().dispose();
+    ocrBar(null); status('Распознавание остановлено. Продолжить — «Распознать» в карточке материала или в настройках.', 'warn'); changed();
+  }
+  const ocrPending = d => !!(d.ocrPlan && d.ocrPlan.some(j => !j.done || j.error));
+  const inQueue = id => queue.some(j => j.id === id) || currentId === id;
+  function recognizeDoc(id) {
+    const d = docs.get(id); if (!d || !d.ocrPlan || !OCR()) return 0;
+    let n = 0; for (const j of d.ocrPlan) if (!j.done || j.error) { delete j.error; if (enqueue(d.id, j.p, j.kind)) n++; }
+    runQueue(); changed(); return n;
+  }
+  function recognizeAll() { let n = 0; for (const d of docs.values()) if (ocrPending(d) && !inQueue(d.id)) n += recognizeDoc(d.id); return n; }
+  // «Распознать страницу»: страница с текстом — читаются только картинки и схемы; без текста — вся страница
+  async function recognizePage(id, p) {
+    const d = docs.get(id); if (!d || !OCR()) return;
+    const kind = d.kind === 'image' ? 'photo' : (String(d.pages[p] || '').replace(/\s/g, '').length < 40 ? 'scan' : 'figure');
+    if (!d.ocrPlan) { d.ocrPlan = []; d.ocr = d.pages.map(() => ''); d.ocrLines = d.pages.map(() => null); }
+    let plan = d.ocrPlan.find(j => j.p === p); if (!plan) { plan = { p, kind }; d.ocrPlan.push(plan); }
+    plan.done = false; delete plan.error;
+    const j = enqueue(d.id, p, kind) || queue.find(x => x.id === d.id && x.p === p); if (j) j.force = true;
+    await runQueue();
+    // очередь уже шла — ждём, пока дойдёт до этой страницы
+    while (!plan.done && (running || queue.length)) await new Promise(r => setTimeout(r, 400));
+  }
+  function setEngine(v) { engPref = v; try { localStorage.setItem(ENG_KEY, v); } catch (e) {} }
+
+  /* словарь синонимов: свой хранится в браузере; новые строки стандартного словаря дописываются к нему один раз */
+  const SYN_KEY = 'toir-poisk-synonyms', SYN_VER = 'toir-poisk-synonyms-version';
+  let synSaved = null, synVer = 1, synAdded = 0;
+  try { synSaved = localStorage.getItem(SYN_KEY); synVer = +(localStorage.getItem(SYN_VER) || 1); } catch (e) {}
+  let synActive = synSaved || DEFAULT_SYNONYMS;
+  if (synSaved && synVer < SYNONYMS_VERSION) {
+    const have = new Set(synSaved.split(/\r?\n/).map(s => s.trim()));
+    const add = DEFAULT_SYNONYMS.split('\n').filter(l => l.trim() && !have.has(l.trim()));
+    if (add.length) { synActive = synSaved.replace(/\s+$/, '') + '\n' + add.join('\n'); synAdded = add.filter(l => l.includes('=')).length; }
+    try { localStorage.setItem(SYN_KEY, synActive); localStorage.setItem(SYN_VER, String(SYNONYMS_VERSION)); } catch (e) {}
+  }
+  E.setSynonyms(synActive);
+  function setSynonyms(text) {
+    synActive = text; E.setSynonyms(synActive);
+    try { localStorage.setItem(SYN_KEY, synActive); localStorage.setItem(SYN_VER, String(SYNONYMS_VERSION)); } catch (e) {}
+    changed();
+  }
+
+  /* выгрузка текста библиотеки и словаря в JSON — для проверки поиска на своих вопросах (tests/check.js) */
+  async function exportText() {
+    const list = [...docs.values()];
+    if (!list.length) { status('Библиотека пуста — выгружать нечего.', 'warn'); return; }
+    const now = new Date(), day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const data = { app: 'toir-spravochnik', kind: 'biblioteka', version: 2, exported: now.toISOString(), synonyms: synActive,
+      docs: list.map(d => ({ id: d.id, name: d.name, kind: d.kind, pages: d.pages, ...(d.ocr ? { ocr: d.ocr, ocrPlan: d.ocrPlan.map(j => ({ p: j.p, kind: j.kind })) } : {}), ...(d.ocrAt ? { ocrAt: d.ocrAt } : {}), ...(d.section ? { section: d.section } : {}), ...(d.device ? { device: d.device } : {}), added: d.added })) };
+    const name = `biblioteka-${day}.json`, blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const done = `Выгружен текст ${list.length} материалов и словарь. Файл можно прислать для проверки поиска.`;
+    let dl = null;
+    try { if (window.claude && window.claude.use) dl = await window.claude.use('downloads'); } catch (e) { dl = null; }
+    if (dl) {
+      try { await dl.save({ filename: name, data: blob }); status(done, 'ok'); }
+      catch (e) { status(e && e.code === 'declined' ? 'Выгрузка отменена.' : 'Сохранить файл здесь не получилось — откройте приложение в браузере.', 'warn'); }
+      return;
+    }
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+    status(done, 'ok');
+  }
+
+  async function init() {
+    let stored = true;
+    try {
+      db = await idbOpen();
+      const all = await idb('docs', 'readonly', s => s.getAll());
+      for (const d of all || []) { docs.set(d.id, d); E.addDoc(d); }
+    } catch (e) { db = null; stored = false; status('Хранилище браузера недоступно: материалы будут доступны до закрытия приложения.', 'warn'); }
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+    changed();
+    return { stored, synAdded };
+  }
+
+  window.Biblioteka = {
+    E, docs, on, init, addFiles, saveNote, update, remove, restore, fileOf, pdfOf, vpRect, isImage,
+    get hasPdf() { return !!PDF(); }, get hasOcr() { return !!OCR(); },
+    get engine() { return engPref; }, setEngine, recognizeDoc, recognizeAll, recognizePage, stopOcr, ocrPending, inQueue,
+    get synonyms() { return synActive; }, setSynonyms, DEFAULT_SYNONYMS, exportText,
+    async storageInfo() { try { return navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null; } catch (e) { return null; } }
+  };
+})();

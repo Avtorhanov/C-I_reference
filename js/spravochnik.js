@@ -1,0 +1,882 @@
+/* ТОиР-справочник — интерфейс приложения.
+   Главный экран: разделы одним уровнем («Давление» → Метран-150, Rosemount 3051 и остальные), вид материалов,
+   приборы и материалы. Иконка поиска открывает экран поиска с подсказками; найденное открывается в просмотре,
+   страница по нажатию — на весь экран (щипок, два касания, свайп). Данные и поиск — js/biblioteka.js.
+   Назад (кнопка телефона, жест, «‹») закрывает верхний экран: каждый экран и шторка — шаг истории браузера.
+   Файл: js/spravochnik.js. */
+(function () {
+  'use strict';
+  const B = window.Biblioteka, { esc, tokenize, stem, family, shiftedCyr, unshiftCyr } = window.OfflineSearch;
+  const E = B.E, docs = B.docs;
+  const $ = s => document.querySelector(s);
+  const NONE = '\u0000';                                         // «Без раздела»
+  const ru = (a, b) => String(a).localeCompare(String(b), 'ru', { numeric: true });
+  const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+  const store = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
+  const IC = {
+    dev: '<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="3"/><circle cx="12" cy="11" r="4"/><path d="M12 11l2-2M8 18h8"/></svg>',
+    doc: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
+    cam: '<svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+    note: '<svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
+    fault: '<svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19z"/><path d="M12 10v4M12 17.2v.3"/></svg>',
+    hist: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4l3 2"/></svg>',
+    q: '<svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>',
+    sec: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M9 11h6M9 15h4"/></svg>',
+    fill: '<svg viewBox="0 0 24 24"><path d="M17 17 7 7M7 15V7h8"/></svg>',
+    x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+    chev: '<svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>',
+    more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>',
+    move: '<svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v10H3z"/></svg>',
+    edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+    del: '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>',
+    ocr: '<svg viewBox="0 0 24 24"><path d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4M8 10h8M8 14h5"/></svg>',
+    open: '<svg viewBox="0 0 24 24"><path d="M4 12s3-6 8-6 8 6 8 6-3 6-8 6-8-6-8-6z"/><circle cx="12" cy="12" r="2.5"/></svg>'
+  };
+
+  /* ---------- разделы: один уровень ---------- */
+  const SEC_KEY = 'toir-razdely';
+  const DEFAULT_SECTIONS = ['Давление', 'Расход', 'Уровень', 'Температура', 'Клапаны и позиционеры', 'Газоанализаторы', 'Приводы и ПЧ', 'Вибрация', 'Калибраторы и коммуникаторы', 'Общее'];
+  let sections = store.get(SEC_KEY, null);
+  if (!Array.isArray(sections)) sections = DEFAULT_SECTIONS.slice();
+  const saveSections = () => store.set(SEC_KEY, sections);
+  function syncSections() { let ch = false; for (const d of docs.values()) if (d.section && !sections.includes(d.section)) { sections.push(d.section); ch = true; } if (ch) saveSections(); }
+  // раздел по тексту документа, если при добавлении не выбран: подсказки по словам названия и первых страниц
+  const HINTS = [
+    ['Давление', /давлени|pressure|манометр|вакуумметр/g], ['Расход', /расход|flow|массомер|annubar|кориолис/g],
+    ['Уровень', /уровн|level|радарн|буйков/g], ['Температура', /температур|термопар|термометр|термопреобразовател|temperature|pt100/g],
+    ['Клапаны и позиционеры', /позиционер|positioner|клапан|valve|задвижк|регулирующ/g], ['Газоанализаторы', /газоанализ|нкпр|довзрывоопасн|детектор газ|\blel\b/g],
+    ['Приводы и ПЧ', /частотн|преобразователь частоты|инвертор|vfd|inverter|электродвигател/g], ['Вибрация', /вибрац|vibration|виброскорост/g],
+    ['Калибраторы и коммуникаторы', /калибратор|calibrator|коммуникатор|communicator/g]
+  ];
+  function guessSection(doc) {
+    const text = (doc.name + '\n' + (doc.pages || []).slice(0, 3).join('\n')).toLowerCase().replace(/ё/g, 'е');
+    const sc = HINTS.filter(([s]) => sections.includes(s)).map(([s, re]) => [s, (text.match(re) || []).length + 4 * ((doc.name.toLowerCase().match(re) || []).length)]).sort((a, b) => b[1] - a[1]);
+    return sc.length && sc[0][1] >= 3 && sc[0][1] >= 1.5 * ((sc[1] || [0, 0])[1]) ? sc[0][0] : '';
+  }
+
+  /* ---------- виды материалов ---------- */
+  const KINDS = [['all', 'Все'], ['doc', 'Документы'], ['photo', 'Фото'], ['note', 'Заметки'], ['fixed', 'Устранения'], ['open', 'Неисправности']];
+  const kindOf = d => d.kind === 'image' ? 'photo' : d.kind === 'note' ? (d.note && d.note.type === 'fault' ? ((d.note.fix || '').trim() ? 'fixed' : 'open') : 'note') : 'doc';
+  // значок материала: формат файла текстом, у записей — рисунок (символы ✎ ✓ есть не во всех шрифтах телефона)
+  const OK_SVG = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const badge = d => ({ photo: ['ФОТО', 'ph'], note: [null, 'nt', 'note'], fixed: [null, 'fx', 'ok'], open: [null, 'op', 'fault'] }[kindOf(d)] || [d.kind === 'pdf' ? 'PDF' : 'TXT', '']);
+  const day = t => t ? new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  function ocrState(d) {
+    if (!d.ocrPlan || !d.ocrPlan.length) return '';
+    const all = d.ocrPlan.length, done = d.ocrPlan.filter(j => j.done && !j.error).length, err = d.ocrPlan.filter(j => j.error).length;
+    if (done === all) return d.kind === 'image' ? 'текст распознан' : `распознано стр.: ${done}`;
+    return `<span class="wait">${B.inQueue(d.id) ? 'распознаётся' : 'ждёт распознавания'}: ${done} из ${all}${err ? `, ошибок ${err}` : ''}</span>`;
+  }
+  function metaOf(d, ctx = {}) {
+    const k = kindOf(d), parts = [];
+    if (k === 'doc') parts.push(d.kind === 'pdf' ? `PDF · ${d.pages.length} стр.` : 'Текст');
+    else if (k === 'photo') parts.push('Фото');
+    else if (k === 'note') parts.push('Заметка · ' + day(d.changed || d.added));
+    else parts.push((k === 'fixed' ? 'Устранена' : 'Не решена') + ' · ' + day(d.changed || d.added));
+    if (ctx.dev && d.device) parts.push(d.device);
+    if (ctx.sec) parts.push(d.section || 'без раздела');
+    const out = parts.map(esc), o = ocrState(d); if (o) out.push(o);       // ocrState — уже разметка
+    return out.join(' · ');
+  }
+  const devKey = s => String(s || '').trim().toLowerCase().replace(/ё/g, 'е');
+  function devices() { const m = new Map(); for (const d of docs.values()) if (d.device) { const k = devKey(d.device); if (!m.has(k)) m.set(k, { name: d.device.trim(), docs: [] }); m.get(k).docs.push(d); } return m; }
+  const docsOfDevice = name => [...docs.values()].filter(d => devKey(d.device) === devKey(name));
+  // раздел прибора — тот, где лежит больше его материалов; запись о приборе без выбранного раздела ложится туда же
+  function sectionOfDevice(name) { const c = new Map(); for (const d of docsOfDevice(name)) if (d.section) c.set(d.section, (c.get(d.section) || 0) + 1); let best = '', n = 0; for (const [s, k] of c) if (k > n) { n = k; best = s; } return best; }
+
+  /* ---------- навигация: экран или шторка — шаг истории, «Назад» закрывает верхний ---------- */
+  const stack = [], afterPop = [];
+  function push(id, onClose) { $('#' + id).hidden = false; stack.push({ id, onClose }); history.pushState({ depth: stack.length }, ''); lock(); }
+  function back() { if (stack.length) history.back(); }
+  function closeThen(fn) { if (!stack.length) { fn(); return; } afterPop.push(fn); history.back(); }
+  const top = () => (stack.length ? stack[stack.length - 1].id : '');
+  const isOpen = id => stack.some(s => s.id === id);
+  function lock() { document.body.classList.toggle('lock', stack.length > 0); }
+  window.addEventListener('popstate', e => {
+    const depth = (e.state && e.state.depth) || 0;
+    while (stack.length > depth) { const t = stack.pop(); $('#' + t.id).hidden = true; if (t.id === 'sheet') $('#sheetBg').hidden = true; if (t.onClose) t.onClose(); }
+    lock();
+    const fns = afterPop.splice(0); fns.forEach(fn => fn());
+  });
+  history.replaceState({ depth: 0 }, '');
+  document.querySelectorAll('.screen .back').forEach(b => b.addEventListener('click', back));
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && stack.length) { e.preventDefault(); back(); }
+    else if (e.key === '/' && !stack.length && !/input|textarea/i.test(document.activeElement.tagName)) { e.preventDefault(); openSearch(null); }
+  });
+
+  /* ---------- сообщения ---------- */
+  let toastT = 0;
+  function toast(msg, kind, action) {
+    const el = $('#toast'); if (!msg) return;
+    el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button">${esc(action.label)}</button>` : ''}`;
+    el.className = 'toast' + (kind ? ' ' + kind : ''); el.hidden = false;
+    if (action) el.querySelector('button').onclick = () => { el.hidden = true; action.fn(); };
+    clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, action ? 6500 : kind === 'err' ? 7000 : 3500);
+  }
+  B.on('status', (m, k) => toast(m, k));
+  B.on('ocr', (msg, frac) => {
+    $('#ocrBar').hidden = !msg; document.body.classList.toggle('ocr-on', !!msg);
+    if (msg) { $('#ocrMsg').textContent = msg; $('#ocrFill').style.width = Math.round(100 * frac) + '%'; }
+  });
+  $('#ocrStop').addEventListener('click', () => B.stopOcr());
+
+  /* ---------- шторка ---------- */
+  function openSheet(html, bind) {
+    // содержимое — во внутреннем блоке: обработчики вешаются на новые элементы и не копятся на самой шторке
+    const sh = $('#sheet'); sh.innerHTML = '<div class="sh-in">' + html + '</div>'; $('#sheetBg').hidden = false;
+    const inner = sh.firstChild;
+    if (top() !== 'sheet') push('sheet');                     // уже открыта — меняется только содержимое
+    if (bind) bind(inner); sh.scrollTop = 0;
+  }
+  $('#sheetBg').addEventListener('click', back);
+  const act = (key, icon, label, small, cls) => `<button type="button" data-a="${key}"${cls ? ` class="${cls}"` : ''}>${icon}<span class="t">${esc(label)}${small ? `<small>${esc(small)}</small>` : ''}</span></button>`;
+  function longPress(el, fn) {
+    let t = 0, fired = false;
+    el.addEventListener('pointerdown', e => { fired = false; const target = e.target; t = setTimeout(() => { fired = true; fn(target); }, 550); });
+    ['pointerup', 'pointerleave', 'pointercancel', 'pointermove'].forEach(ev => el.addEventListener(ev, e => { if (ev !== 'pointermove' || Math.abs(e.movementX) + Math.abs(e.movementY) > 6) clearTimeout(t); }));
+    el.addEventListener('click', e => { if (fired) { e.stopPropagation(); e.preventDefault(); fired = false; } }, true);
+    el.addEventListener('contextmenu', e => { e.preventDefault(); if (!fired) { fired = true; clearTimeout(t); fn(e.target); } });
+  }
+
+  /* ---------- главный экран ---------- */
+  const ui = { section: store.get('toir-razdel', ''), kind: 'all' };
+  if (ui.section !== '' && ui.section !== NONE && !sections.includes(ui.section)) ui.section = '';
+  const inSection = (d, s) => (s === '' ? true : s === NONE ? !d.section : d.section === s);
+  const realSection = s => (s && s !== NONE ? s : '');
+  function renderTabs(all) {
+    const cnt = new Map(); let none = 0; for (const d of all) { if (d.section) cnt.set(d.section, (cnt.get(d.section) || 0) + 1); else none++; }
+    const tab = (v, label, n) => `<button type="button" class="tab${n ? '' : ' empty'}" data-s="${esc(v)}" aria-pressed="${ui.section === v}">${esc(label)}${n ? `<span class="n">${n}</span>` : ''}</button>`;
+    $('#sections').innerHTML = tab('', 'Все', all.length) + sections.map(s => tab(s, s, cnt.get(s) || 0)).join('') + (none ? tab(NONE, 'Без раздела', none) : '');
+    const kc = new Map(); for (const d of all) if (inSection(d, ui.section)) kc.set(kindOf(d), (kc.get(kindOf(d)) || 0) + 1);
+    $('#kinds').innerHTML = KINDS.filter(([k]) => k === 'all' || kc.get(k) || ui.kind === k).map(([k, l]) => `<button type="button" class="tab" data-k="${k}" aria-pressed="${ui.kind === k}">${l}${k !== 'all' ? `<span class="n">${kc.get(k) || 0}</span>` : ''}</button>`).join('');
+    $('#kinds').hidden = !all.length;
+  }
+  function entriesHtml(list, ctx = {}) {
+    // в разделе: сначала приборы (материалы с одним названием прибора — одна строка), потом материалы без прибора
+    const devs = new Map(), single = [];
+    for (const d of list) { if (d.device) { const k = devKey(d.device); if (!devs.has(k)) devs.set(k, { name: d.device.trim(), docs: [] }); devs.get(k).docs.push(d); } else single.push(d); }
+    const dv = [...devs.values()].sort((a, b) => ru(a.name, b.name)).map(v => {
+      const c = new Map(); for (const d of v.docs) c.set(kindOf(d), (c.get(kindOf(d)) || 0) + 1);
+      const parts = [['doc', 'док.'], ['photo', 'фото'], ['note', 'зам.'], ['fixed', 'устр.'], ['open', 'неиспр.']].filter(([k]) => c.get(k)).map(([k, l]) => `${c.get(k)} ${l}`);
+      const letters = v.name.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2).toUpperCase();
+      return `<button type="button" class="item" data-dev="${esc(v.name)}"><span class="badge dev">${esc(letters)}</span><span class="tx"><b>${esc(v.name)}</b><span>Прибор · ${parts.join(' · ')}</span></span>${IC.chev}</button>`;
+    });
+    return dv.join('') + single.sort((a, b) => ru(a.name, b.name)).map(d => itemHtml(d, ctx)).join('');
+  }
+  function itemHtml(d, ctx = {}) {
+    const [b, cls, ic] = badge(d);
+    return `<div class="item" role="button" tabindex="0" data-id="${esc(d.id)}"><span class="badge ${cls}">${ic ? (ic === 'ok' ? OK_SVG : IC[ic]) : esc(b)}</span><span class="tx"><b>${esc(d.name)}</b><span>${metaOf(d, ctx)}</span></span><button type="button" class="more" data-more="${esc(d.id)}" aria-label="Действия">${IC.more}</button></div>`;
+  }
+  function renderHome() {
+    const all = [...docs.values()], devs = devices();
+    $('#stat').textContent = all.length ? `${all.length} ${plural(all.length, 'материал', 'материала', 'материалов')}${devs.size ? ` · ${devs.size} ${plural(devs.size, 'прибор', 'прибора', 'приборов')}` : ''}` : 'библиотека пуста';
+    renderTabs(all);
+    $('#devNames').innerHTML = [...devs.values()].sort((a, b) => ru(a.name, b.name)).map(v => `<option value="${esc(v.name)}">`).join('');
+    const box = $('#homeList');
+    if (!all.length) {
+      box.innerHTML = `<div class="empty"><b>Справочник пуст</b>Всё хранится и ищется на этом телефоне, без интернета.<ol><li>Добавьте паспорта, руководства, схемы, сканы и фото — можно сразу пачкой, в нужный раздел.</li><li>Записывайте заметки и неисправности с объекта.</li><li>Ищите своими словами: «как выставить ноль», «ошибка Е05», «ток 22 мА» — откроется нужная страница.</li></ol><div class="row"><button class="primary" type="button" data-add>+ Добавить файлы</button></div></div>`;
+      return;
+    }
+    const list = all.filter(d => inSection(d, ui.section) && (ui.kind === 'all' || kindOf(d) === ui.kind));
+    if (!list.length) {
+      const where = ui.section === '' ? 'в справочнике' : ui.section === NONE ? 'без раздела' : `в разделе «${ui.section}»`;
+      box.innerHTML = `<div class="empty"><b>${ui.kind === 'all' ? `Пока пусто ${esc(where)}` : `${esc(KINDS.find(k => k[0] === ui.kind)[1])} ${esc(where)}: нет`}</b>${ui.section && ui.section !== NONE ? 'Добавьте документы, фото или запись — они лягут в этот раздел.' : ''}<div class="row"><button class="primary" type="button" data-add>+ Добавить</button></div></div>`;
+      return;
+    }
+    if (ui.kind !== 'all') {
+      box.innerHTML = `<div class="list">${list.sort((a, b) => (b.changed || b.added) - (a.changed || a.added)).map(d => itemHtml(d, { dev: true, sec: ui.section === '' })).join('')}</div>`;
+      return;
+    }
+    if (ui.section !== '') { box.innerHTML = `<div class="list">${entriesHtml(list)}</div>`; return; }
+    // «Все»: по разделам
+    let html = '';
+    for (const s of [...sections, NONE]) {
+      const part = list.filter(d => inSection(d, s)); if (!part.length) continue;
+      html += `<div class="group-h"><span>${esc(s === NONE ? 'Без раздела' : s)}</span><span class="mono">${part.length}</span></div><div class="list">${entriesHtml(part)}</div>`;
+    }
+    box.innerHTML = html;
+  }
+  $('#sections').addEventListener('click', e => {
+    const b = e.target.closest('[data-s]'); if (!b) return;
+    ui.section = b.dataset.s; store.set('toir-razdel', ui.section); renderHome();
+    const t = $(`#sections [data-s="${CSS.escape(ui.section)}"]`); if (t) t.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  });
+  longPress($('#sections'), t => { const b = t.closest && t.closest('[data-s]'); if (b && b.dataset.s && b.dataset.s !== NONE) sectionSheet(b.dataset.s); });
+  $('#kinds').addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (b) { ui.kind = b.dataset.k; renderHome(); } });
+  $('#addSection').addEventListener('click', () => newSectionSheet(name => { ui.section = name; store.set('toir-razdel', name); renderHome(); }));
+  function listClicks(box) {
+    box.addEventListener('click', e => {
+      if (e.target.closest('[data-add]')) { addMenu(); return; }
+      const m = e.target.closest('[data-more]'); if (m) { e.stopPropagation(); materialSheet(m.dataset.more); return; }
+      const dv = e.target.closest('[data-dev]'); if (dv) { openDevice(dv.dataset.dev); return; }
+      const it = e.target.closest('[data-id]'); if (it) openMaterial(it.dataset.id);
+    });
+    box.addEventListener('keydown', e => { const it = e.target.closest('.item[data-id]'); if (it && e.target === it && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openMaterial(it.dataset.id); } });
+  }
+  listClicks($('#homeList')); listClicks($('#devItems'));
+  $('#openSearch').addEventListener('click', () => openSearch(null));
+  $('#openSettings').addEventListener('click', openSettings);
+  $('#fab').addEventListener('click', () => addMenu());
+
+  /* ---------- прибор ---------- */
+  let curDev = null;
+  function openDevice(name) { curDev = name; push('devScreen', () => { curDev = null; }); renderDevice(); $('#devScreen').scrollTop = 0; }
+  function renderDevice() {
+    if (!curDev) return;
+    const list = docsOfDevice(curDev);
+    if (!list.length) { if (top() === 'devScreen') back(); return; }
+    const secs = [...new Set(list.map(d => d.section || 'без раздела'))];
+    $('#devName').textContent = list[0].device.trim(); $('#devMeta').textContent = `${secs.join(', ')} · ${list.length} ${plural(list.length, 'материал', 'материала', 'материалов')}`;
+    let html = '';
+    for (const [k, l] of KINDS.slice(1)) {
+      const part = list.filter(d => kindOf(d) === k).sort((a, b) => ru(a.name, b.name)); if (!part.length) continue;
+      html += `<div class="group-h"><span>${l}</span><span class="mono">${part.length}</span></div><div class="list">${part.map(d => itemHtml(d)).join('')}</div>`;
+    }
+    html += `<div class="row" style="margin-top:16px"><button type="button" class="primary" id="devAdd">+ Добавить к прибору</button></div>`;
+    $('#devItems').innerHTML = html;
+    $('#devAdd').onclick = () => addMenu({ section: list[0].section || '', device: list[0].device.trim() });
+  }
+  $('#devSearch').addEventListener('click', () => { if (curDev) openSearch({ type: 'device', name: curDev }); });
+  $('#devEdit').addEventListener('click', () => { if (curDev) placeSheet({ title: 'Прибор', sub: 'Название и раздел — для всех материалов прибора.', docs: docsOfDevice(curDev), rename: true }); });
+
+  /* ---------- материал: открыть, действия ---------- */
+  function openMaterial(id) {
+    const d = docs.get(id); if (!d) return;
+    if (d.kind === 'note') openNote(id); else openDoc(d, 1);
+  }
+  function materialSheet(id) {
+    const d = docs.get(id); if (!d) return;
+    const note = d.kind === 'note', pend = B.hasOcr && B.ocrPending(d) && !B.inQueue(d.id);
+    openSheet(`<h3>${esc(d.name)}</h3><p class="sub">${metaOf(d, { dev: true, sec: true })}</p><div class="acts">
+      ${act('open', IC.open, 'Открыть')}${note ? act('edit', IC.edit, 'Изменить') : act('find', IC.q, 'Искать в нём')}
+      ${act('move', IC.move, 'Раздел и прибор', [d.section || 'без раздела', d.device || 'без прибора'].join(' · '))}
+      ${note ? '' : act('ren', IC.edit, 'Переименовать')}${pend ? act('ocr', IC.ocr, 'Распознать', 'сканы и картинки, в фоне') : ''}
+      ${act('del', IC.del, 'Удалить', '', 'danger')}</div>`, sh => {
+      sh.querySelector('.acts').addEventListener('click', e => {
+        const b = e.target.closest('[data-a]'); if (!b) return;
+        const a = b.dataset.a;
+        if (a === 'open') closeThen(() => openMaterial(id));
+        else if (a === 'edit') closeThen(() => openEditor(d));
+        else if (a === 'find') closeThen(() => openSearch({ type: 'doc', id, name: d.name }));
+        else if (a === 'move') placeSheet({ title: 'Раздел и прибор', docs: [d] });
+        else if (a === 'ren') renameSheet(d);
+        else if (a === 'ocr') { B.recognizeDoc(id); back(); toast('Распознаю в фоне — текст будет искаться вместе с остальным.', 'ok'); }
+        else if (a === 'del') {
+          if (!b.classList.contains('arm')) { b.classList.add('arm'); b.querySelector('.t').firstChild.textContent = 'Точно удалить?'; return; }
+          closeThen(() => removeWithUndo([d]));
+        }
+      });
+    });
+  }
+  async function removeWithUndo(list) {
+    const kept = [];
+    for (const d of list) { kept.push([d, await B.fileOf(d.id)]); await B.remove(d.id); }
+    toast(list.length === 1 ? `«${list[0].name}» удалён.` : `Удалено: ${list.length}.`, '', { label: 'Вернуть', fn: async () => { for (const [d, buf] of kept) await B.restore(d, buf); toast('Возвращено.', 'ok'); } });
+  }
+  function renameSheet(d) {
+    openSheet(`<h3>Название</h3><p class="sub">Название ищется вместе с текстом документа.</p><input id="shName" value="${esc(d.name)}" aria-label="Название"><div class="foot"><button type="button" data-a="no">Отмена</button><button type="button" class="primary" data-a="ok">Сохранить</button></div>`, sh => {
+      const inp = sh.querySelector('#shName'); inp.focus(); inp.select();
+      sh.querySelector('.foot').addEventListener('click', async e => {
+        const a = e.target.closest('[data-a]'); if (!a) return;
+        if (a.dataset.a === 'ok' && inp.value.trim()) { d.name = inp.value.trim(); await B.update(d, true); toast('Название сохранено.', 'ok'); }
+        back();
+      });
+    });
+  }
+
+  /* ---------- шторка «Куда положить»: раздел (один уровень) и прибор ---------- */
+  function secChips(box, get, set, opts = {}) {
+    const draw = () => {
+      const v = get();
+      box.innerHTML = (opts.auto ? `<button type="button" data-v="" aria-pressed="${v === ''}">Определить по тексту</button>` : `<button type="button" data-v="" aria-pressed="${v === ''}">Без раздела</button>`) +
+        sections.map(s => `<button type="button" data-v="${esc(s)}" aria-pressed="${v === s}">${esc(s)}</button>`).join('') + '<button type="button" class="new" data-new>+ Новый раздел</button>';
+    };
+    box.onclick = e => {
+      if (e.target.closest('[data-new]')) {
+        box.innerHTML = '<div class="row" style="width:100%"><input data-in placeholder="Название раздела" style="flex:1"><button type="button" class="primary" data-ok>Добавить</button><button type="button" data-cancel>✕</button></div>';
+        const inp = box.querySelector('[data-in]'); inp.focus();
+        const ok = () => { const n = inp.value.trim(); if (n) { if (!sections.includes(n)) { sections.push(n); saveSections(); } set(n); } draw(); renderHome(); };
+        inp.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); ok(); } };
+        box.querySelector('[data-ok]').onclick = ev => { ev.stopPropagation(); ok(); };
+        box.querySelector('[data-cancel]').onclick = ev => { ev.stopPropagation(); draw(); };
+        return;
+      }
+      const b = e.target.closest('[data-v]'); if (b) { set(b.dataset.v); draw(); }
+    };
+    draw();
+  }
+  // p: { title, sub, docs } — перенос материалов; { files } — добавление файлов; rename: true — правка прибора целиком
+  function placeSheet(p) {
+    const first = p.docs && p.docs[0];
+    let sec = p.files ? (p.section || '') : (first && first.section) || '', dev = p.files ? (p.device || '') : (first && first.device) || '';
+    const names = p.files ? `<ul class="flist">${p.files.map(f => `<li>${esc(f.name)}</li>`).join('')}</ul>` : '';
+    openSheet(`<h3>${esc(p.title || 'Куда положить')}</h3>${p.sub ? `<p class="sub">${esc(p.sub)}</p>` : ''}${names}
+      <label class="lbl">Раздел</label><div class="chips" id="shSec"></div>
+      <label class="lbl" for="shDev">${p.rename ? 'Название прибора' : 'Прибор'} <i>${p.rename ? '' : 'необязательно'}</i></label><input id="shDev" list="devNames" value="${esc(dev)}" placeholder="Метран-150, Fisher DVC6200…">
+      <div class="chips devchips" id="shDevs"></div>
+      <div class="foot"><button type="button" data-a="no">Отмена</button><button type="button" class="primary" data-a="ok">${p.files ? `Добавить ${p.files.length > 1 ? p.files.length : ''}`.trim() : 'Сохранить'}</button></div>`, sh => {
+      const inp = sh.querySelector('#shDev'), devBox = sh.querySelector('#shDevs');
+      const drawDevs = () => {
+        // быстрый выбор: приборы выбранного раздела
+        const ds = [...devices().values()].filter(v => !sec || v.docs.some(d => d.section === sec)).sort((a, b) => ru(a.name, b.name)).slice(0, 12);
+        devBox.innerHTML = (p.rename ? '' : `<button type="button" data-d="" aria-pressed="${!inp.value.trim()}">Без прибора</button>`) + ds.map(v => `<button type="button" data-d="${esc(v.name)}" aria-pressed="${devKey(inp.value) === devKey(v.name)}">${esc(v.name)}</button>`).join('');
+      };
+      secChips(sh.querySelector('#shSec'), () => sec, v => { sec = v; drawDevs(); }, { auto: !!p.files });
+      devBox.onclick = e => { const b = e.target.closest('[data-d]'); if (b) { inp.value = b.dataset.d; drawDevs(); } };
+      inp.oninput = drawDevs; drawDevs();
+      sh.querySelector('.foot').addEventListener('click', async e => {
+        const a = e.target.closest('[data-a]'); if (!a) return;
+        if (a.dataset.a === 'no') { back(); return; }
+        dev = inp.value.trim();
+        if (p.files) { back(); addFilesTo(p.files, sec, dev); return; }
+        const devName = dev ? (devices().get(devKey(dev)) || { name: dev }).name : '';   // то же название, что уже есть
+        if (!sec && devName && !p.rename) sec = sectionOfDevice(devName);
+        for (const d of p.docs) { d.section = sec || undefined; d.device = devName || undefined; await B.update(d); }
+        if (p.rename && curDev) curDev = devName || null;
+        back(); toast(p.docs.length > 1 ? `Обновлено материалов: ${p.docs.length}.` : 'Сохранено.', 'ok');
+      });
+    });
+  }
+
+  /* ---------- добавление ---------- */
+  let preset = null;
+  function addMenu(p) {
+    preset = p || { section: realSection(ui.section), device: '' };
+    const where = [preset.section, preset.device].filter(Boolean).join(' · ');
+    openSheet(`<h3>Добавить${where ? ` — ${esc(where)}` : ''}</h3><p class="sub">Файлы читаются и распознаются на этом телефоне.</p><div class="acts">
+      ${act('files', IC.doc, 'Файлы', 'PDF, TXT, фото и сканы — можно пачкой')}${act('cam', IC.cam, 'Снять фото', 'шильдик, страница, схема')}
+      ${act('note', IC.note, 'Заметка', 'что делали, что помогло')}${act('fault', IC.fault, 'Неисправность', 'описание и устранение')}</div>`, sh => {
+      sh.querySelector('.acts').addEventListener('click', e => {
+        const b = e.target.closest('[data-a]'); if (!b) return;
+        const a = b.dataset.a;
+        if (a === 'files') { $('#file').click(); back(); }
+        else if (a === 'cam') { $('#cam').click(); back(); }
+        else closeThen(() => openEditor(null, { type: a, section: preset.section, device: preset.device }));
+      });
+    });
+  }
+  const pick = e => { const l = [...e.target.files]; e.target.value = ''; return l; };
+  $('#file').addEventListener('change', e => { const l = pick(e); if (l.length) placeSheet({ files: l, section: preset ? preset.section : realSection(ui.section), device: preset ? preset.device : '', title: 'Куда положить', sub: 'Обязательно только выбрать файлы — раздел можно определить по тексту и поменять потом.' }); });
+  $('#cam').addEventListener('change', e => { const l = pick(e); if (l.length) addFilesTo(l, preset ? preset.section : realSection(ui.section), preset ? preset.device : ''); });
+  async function addFilesTo(list, sec, dev) {
+    const devName = dev ? (devices().get(devKey(dev)) || { name: dev }).name : '';
+    if (!sec && devName) sec = sectionOfDevice(devName);
+    let auto = 0;
+    const added = await B.addFiles(list, { section: sec, device: devName }, doc => { if (!doc.section) { const g = guessSection(doc); if (g) { doc.section = g; doc.sectionAuto = true; auto++; } } });
+    syncSections(); renderHome();
+    if (added.length > 1 || auto) {
+      const noSec = added.filter(d => !d.section).length;
+      toast(`Добавлено: ${added.length}.${auto ? ` Раздел по тексту: ${auto}.` : ''}${noSec ? ` Без раздела: ${noSec}.` : ''} Поменять — «⋯» у материала.`, 'ok');
+    }
+  }
+
+  /* ---------- заметка и неисправность ---------- */
+  let curNote = null;
+  function openNote(id) { curNote = id; push('noteScreen', () => { curNote = null; }); renderNote(); $('#noteScreen').scrollTop = 0; }
+  function renderNote() {
+    const d = curNote && docs.get(curNote); if (!d) { if (curNote && top() === 'noteScreen') back(); return; }
+    const n = d.note || { type: 'note', text: (d.pages || [''])[0] }, k = kindOf(d);
+    $('#nName').textContent = d.name; $('#nMeta').textContent = [d.section || 'без раздела', d.device, day(d.changed || d.added)].filter(Boolean).join(' · ');
+    const f = (h, t, cls) => (t && t.trim() ? `<div class="nfield${cls ? ' ' + cls : ''}"><h4>${esc(h)}</h4><div>${esc(t.trim())}</div></div>` : '');
+    let html = `<p><span class="tag ${k === 'fixed' ? 'fx' : k === 'open' ? 'op' : 'nt'}">${k === 'fixed' ? 'Устранена' : k === 'open' ? 'Не решена' : 'Заметка'}</span></p>`;
+    if (n.type === 'fault') {
+      html += f('Описание', n.desc) + ((n.fix || '').trim() ? f('Устранение и причины', n.fix) : `<div class="nfield open"><h4>Устранение и причины</h4><div>Пока не найдено. Допишите, когда разберётесь, — неисправность перейдёт в «Устранения».</div></div>`);
+      html += f('Инструменты и запчасти', n.tools) + f('Меры безопасности', n.safety) + f('Условия эксплуатации', n.cond);
+    } else html += f(n.title ? n.title : 'Текст', n.text || (d.pages || [''])[0]);
+    html += `<div class="row" style="margin-top:14px"><button type="button" class="primary" id="nEdit">${k === 'open' ? 'Дописать устранение' : 'Изменить'}</button>${d.device ? `<button type="button" id="nDev">${esc(d.device)} ›</button>` : ''}</div>`;
+    $('#nBody').innerHTML = html;
+    $('#nEdit').onclick = () => openEditor(d, k === 'open' ? { focus: 'eFix' } : {});
+    if ($('#nDev')) $('#nDev').onclick = () => openDevice(d.device);
+  }
+  $('#nMore').addEventListener('click', () => { if (curNote) materialSheet(curNote); });
+
+  const DRAFT = 'toir-chernovik';
+  let ed = null, draftT = 0;
+  const F = ['eTitle', 'eText', 'eDesc', 'eFix', 'eTools', 'eSafety', 'eCond'];
+  function openEditor(d, init = {}) {
+    const n = d && d.note ? d.note : d ? { type: 'note', text: (d.pages || [''])[0], title: d.name } : null;
+    ed = { id: d ? d.id : null, type: n ? n.type : init.type || 'note', section: d ? d.section || '' : init.section || '', device: d ? d.device || '' : init.device || '' };
+    const vals = { eTitle: n && n.title || '', eText: n && n.text || '', eDesc: n && n.desc || '', eFix: n && n.fix || '', eTools: n && n.tools || '', eSafety: n && n.safety || '', eCond: n && n.cond || '' };
+    let restored = false;
+    if (!d) { const dr = store.get(DRAFT, null); if (dr && F.some(k => (dr[k] || '').trim())) { F.forEach(k => { vals[k] = dr[k] || ''; }); if (dr.type) ed.type = init.type || dr.type; restored = true; } }
+    F.forEach(k => { $('#' + k).value = vals[k]; });
+    $('#eDev').value = ed.device;
+    $('#eHead').textContent = d ? 'Изменить запись' : 'Новая запись';
+    $('#eDraft').textContent = restored ? 'восстановлен черновик' : '';
+    setType(ed.type);
+    secChips($('#eSec'), () => ed.section, v => { ed.section = v; });
+    push('editScreen', () => { ed = null; });
+    $('#editScreen').scrollTop = 0;
+    const fo = init.focus || (ed.type === 'fault' ? 'eDesc' : 'eText'); setTimeout(() => { const el = $('#' + fo); if (el && !d) el.focus(); else if (init.focus && el) el.focus(); }, 60);
+  }
+  function setType(t) {
+    if (ed) ed.type = t;
+    document.querySelectorAll('#eType button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === t)));
+    document.querySelectorAll('#eForm [data-for]').forEach(x => { x.hidden = x.dataset.for !== t; });
+  }
+  $('#eType').addEventListener('click', e => {
+    const b = e.target.closest('[data-t]'); if (!b || !ed || b.dataset.t === ed.type) return;
+    // текст при переключении не теряется: описание ↔ текст заметки
+    if (b.dataset.t === 'fault' && !$('#eDesc').value.trim()) $('#eDesc').value = $('#eText').value;
+    if (b.dataset.t === 'note' && !$('#eText').value.trim()) $('#eText').value = [$('#eDesc').value, $('#eFix').value].filter(x => x.trim()).join('\n\n');
+    setType(b.dataset.t); saveDraft();
+  });
+  function saveDraft() { if (!ed || ed.id) return; clearTimeout(draftT); draftT = setTimeout(() => { const v = { type: ed.type }; F.forEach(k => { v[k] = $('#' + k).value; }); store.set(DRAFT, v); }, 400); }
+  $('#eForm').addEventListener('input', saveDraft);
+  $('#eForm').addEventListener('submit', e => e.preventDefault());
+  $('#eSave').addEventListener('click', async () => {
+    if (!ed) return;
+    const v = k => $('#' + k).value;
+    let n;
+    if (ed.type === 'fault') { if (!v('eDesc').trim()) { $('#eDesc').focus(); toast('Опишите неисправность.', 'warn'); return; } n = { type: 'fault', desc: v('eDesc'), fix: v('eFix'), tools: v('eTools'), safety: v('eSafety'), cond: v('eCond') }; }
+    else { if (!v('eText').trim() && !v('eTitle').trim()) { $('#eText').focus(); toast('Запишите текст заметки.', 'warn'); return; } n = { type: 'note', title: v('eTitle'), text: v('eText') }; }
+    const devIn = $('#eDev').value.trim(), devName = devIn ? (devices().get(devKey(devIn)) || { name: devIn }).name : '';
+    const isNew = !ed.id;
+    const { doc, kept } = await B.saveNote(n, { section: ed.section || (devName ? sectionOfDevice(devName) : ''), device: devName }, ed.id);
+    if (isNew) { clearTimeout(draftT); store.set(DRAFT, null); }
+    syncSections();
+    closeThen(() => { toast(`${n.type === 'fault' ? 'Неисправность' : 'Заметка'} «${doc.name}» сохранена${kept ? '' : ' до закрытия приложения'}.`, kept ? 'ok' : 'warn'); if (isNew && !isOpen('devScreen')) openNote(doc.id); });
+  });
+
+  /* ---------- разделы: новый, переименовать, удалить ---------- */
+  function newSectionSheet(done) {
+    openSheet(`<h3>Новый раздел</h3><p class="sub">Один уровень: в разделе сразу приборы и материалы, например «Давление» — Метран-150, Rosemount 3051.</p><input id="shSecName" placeholder="Например: Пожарная сигнализация" aria-label="Название раздела"><div class="foot"><button type="button" data-a="no">Отмена</button><button type="button" class="primary" data-a="ok">Добавить</button></div>`, sh => {
+      const inp = sh.querySelector('#shSecName'); inp.focus();
+      const ok = () => { const n = inp.value.trim(); if (!n) { inp.focus(); return; } if (!sections.includes(n)) { sections.push(n); saveSections(); } back(); done && done(n); renderHome(); renderSetSections(); };
+      inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } };
+      sh.querySelector('.foot').addEventListener('click', e => { const a = e.target.closest('[data-a]'); if (!a) return; if (a.dataset.a === 'ok') ok(); else back(); });
+    });
+  }
+  function sectionSheet(name) {
+    const n = [...docs.values()].filter(d => d.section === name).length;
+    openSheet(`<h3>Раздел «${esc(name)}»</h3><p class="sub">${n ? `${n} ${plural(n, 'материал', 'материала', 'материалов')}` : 'Пустой раздел'}</p><input id="shSecName" value="${esc(name)}" aria-label="Название раздела">
+      <div class="row" style="margin-top:10px"><button type="button" class="danger" data-a="del">Удалить раздел</button><button type="button" data-a="left">← Левее</button><button type="button" data-a="right">Правее →</button></div>
+      <div class="foot"><button type="button" data-a="no">Отмена</button><button type="button" class="primary" data-a="ok">Сохранить</button></div>`, sh => {
+      const inp = sh.querySelector('#shSecName');
+      sh.addEventListener('click', async e => {
+        const a = e.target.closest('[data-a]'); if (!a) return;
+        const i = sections.indexOf(name);
+        if (a.dataset.a === 'no') back();
+        else if (a.dataset.a === 'left' || a.dataset.a === 'right') {
+          const j = i + (a.dataset.a === 'left' ? -1 : 1); if (i < 0 || j < 0 || j >= sections.length) return;
+          [sections[i], sections[j]] = [sections[j], sections[i]]; saveSections(); renderHome(); renderSetSections();
+        } else if (a.dataset.a === 'del') {
+          if (!a.classList.contains('arm')) { a.classList.add('arm'); a.textContent = n ? `Удалить? ${n} — в «Без раздела»` : 'Точно удалить?'; return; }
+          sections.splice(i, 1); saveSections();
+          for (const d of docs.values()) if (d.section === name) { d.section = undefined; await B.update(d); }
+          if (ui.section === name) { ui.section = ''; store.set('toir-razdel', ''); }
+          back(); renderHome(); renderSetSections(); toast(`Раздел «${name}» удалён.`, 'ok');
+        } else if (a.dataset.a === 'ok') {
+          const nn = inp.value.trim(); if (!nn || nn === name) { back(); return; }
+          if (sections.includes(nn)) sections.splice(i, 1); else sections[i] = nn;      // такое название уже есть — разделы сливаются
+          saveSections();
+          for (const d of docs.values()) if (d.section === name) { d.section = nn; await B.update(d); }
+          if (ui.section === name) { ui.section = nn; store.set('toir-razdel', nn); }
+          back(); renderHome(); renderSetSections(); toast('Раздел переименован.', 'ok');
+        }
+      });
+    });
+  }
+
+  /* ---------- поиск: экран с подсказками ---------- */
+  const HIST = 'toir-istoriya';
+  let hist = store.get(HIST, []); if (!Array.isArray(hist)) hist = [];
+  const TYPICAL = ['как выставить ноль', 'схема подключения', 'напряжение питания', 'коды ошибок', 'не включается', 'нет связи HART', 'калибровка', 'ток 22 мА', 'перемычка защиты от записи', 'межповерочный интервал'];
+  let scope = null, last = null, sugOn = true, qTimer = 0;
+  function remember(q) { q = q.trim(); if (q.length < 2) return; hist = [q, ...hist.filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 30); store.set(HIST, hist); }
+  function openSearch(sc) {
+    scope = sc || null; sugOn = true; last = null;
+    push('searchScreen');
+    $('#q').value = ''; $('#qClear').hidden = true; $('#results').innerHTML = ''; $('#understood').innerHTML = '';
+    $('#q').placeholder = scope ? `Вопрос по «${scope.name}»…` : 'Спросите своими словами…';
+    renderScope(); suggest(); $('#q').focus();
+  }
+  function scopeIds() {
+    if (!scope) return null;
+    const ids = new Set();
+    for (const d of docs.values()) if (scope.type === 'doc' ? d.id === scope.id : scope.type === 'device' ? devKey(d.device) === devKey(scope.name) : d.section === scope.name) ids.add(d.id);
+    return ids;
+  }
+  function renderScope() {
+    const box = $('#scope');
+    if (scope) box.innerHTML = `<button type="button" class="chip" data-sc="off">${scope.type === 'device' ? 'Прибор' : scope.type === 'doc' ? 'Документ' : 'Раздел'}: ${esc(scope.name)} ${IC.x}</button>`;
+    else if (realSection(ui.section)) box.innerHTML = `<button type="button" class="chip off" data-sc="sec">Только в «${esc(ui.section)}»</button>`;
+    else box.innerHTML = '';
+  }
+  $('#scope').addEventListener('click', e => {
+    const b = e.target.closest('[data-sc]'); if (!b) return;
+    scope = b.dataset.sc === 'sec' ? { type: 'section', name: ui.section } : null;
+    renderScope(); suggest(); if ($('#q').value.trim()) run(); $('#q').focus();
+  });
+  // заголовки разделов документов — для подсказок; пересобираются при изменении библиотеки
+  let heads = null;
+  function headIndex() {
+    if (heads) return heads;
+    if (E.dirty) E.build();
+    const seen = new Set(); heads = [];
+    (E.chunks || []).forEach((c, ci) => {
+      if (!c.title || c.kind === 'note') return;
+      const t = [c.title, c.sub].filter(Boolean).join(' › '), key = c.docId + '|' + t; if (seen.has(key)) return; seen.add(key);
+      heads.push({ c, ci, t, toks: tokenize(t).map(x => x.t) });
+    });
+    return heads;
+  }
+  const qToks = q => tokenize(q).map(x => x.t);
+  const stemOf = w => { try { return stem(w); } catch (e) { return w; } }, famOf = w => { try { return family ? family(w) : stemOf(w); } catch (e) { return stemOf(w); } };
+  // слово вопроса совпадает со словом заголовка: последнее (недописанное) — по началу, остальные — по основе
+  function tokMatch(qt, w, partial) {
+    if (partial) return w.startsWith(qt) || (qt.length >= 4 && w.startsWith(stemOf(qt)));
+    const s = stemOf(qt), f = famOf(qt);
+    return w === qt || w.startsWith(s) || stemOf(w) === s || (f.length >= 4 && w.startsWith(f));
+  }
+  function matches(qt, toks, partial) { return qt.length && qt.every((t, i) => toks.some(w => tokMatch(t, w, partial && i === qt.length - 1))); }
+  function hl(text, qt, partial) {
+    const tk = tokenize(text); let out = '', cur = 0;
+    for (const x of tk) if (qt.some((t, i) => tokMatch(t, x.t, partial && i === qt.length - 1))) { out += esc(text.slice(cur, x.s)) + '<em>' + esc(text.slice(x.s, x.e)) + '</em>'; cur = x.e; }
+    return out + esc(text.slice(cur));
+  }
+  const sgRow = (kind, icon, html, sub, data, fill) => `<div class="sg" data-kind="${kind}" ${data}><span class="gl">${icon}</span><span class="st"><b>${html}</b>${sub ? `<span>${sub}</span>` : ''}</span>${fill ? `<button type="button" class="fill" data-fill="${esc(fill)}" aria-label="Подставить в строку">${IC.fill}</button>` : ''}</div>`;
+  function suggest() {
+    const box = $('#sugg'), q = $('#q').value, qt = qToks(q), partial = !/\s$/.test(q);
+    if (!sugOn) { box.innerHTML = ''; return; }
+    if (!docs.size) { box.innerHTML = '<div class="nothing">Справочник пуст. Добавьте документы кнопкой «+» на главном экране — тогда здесь появятся подсказки по их разделам.</div>'; return; }
+    const ids = scopeIds();
+    let html = '';
+    if (!qt.length) {
+      const h = hist.slice(0, 6);
+      if (h.length) html += '<div class="sg-h">Недавние</div>' + h.map(x => sgRow('q', IC.hist, esc(x), '', `data-q="${esc(x)}"`, x)).join('');
+      html += '<div class="sg-h">Частые вопросы</div><div class="qchips">' + TYPICAL.map(x => `<button type="button" data-q="${esc(x)}">${esc(x)}</button>`).join('') + '</div>';
+      if (!scope) {
+        const ds = [...devices().values()].sort((a, b) => b.docs.length - a.docs.length || ru(a.name, b.name)).slice(0, 6);
+        if (ds.length) html += '<div class="sg-h">Искать в приборе</div>' + ds.map(v => sgRow('dev', IC.dev, esc(v.name), `${v.docs.length} ${plural(v.docs.length, 'материал', 'материала', 'материалов')}`, `data-dev="${esc(v.name)}"`)).join('');
+      }
+      box.innerHTML = html; return;
+    }
+    const textHits = [], seen = new Set();
+    for (const x of hist) if (textHits.length < 3 && matches(qt, qToks(x), partial) && x.toLowerCase() !== q.trim().toLowerCase()) { textHits.push(sgRow('q', IC.hist, hl(x, qt, partial), '', `data-q="${esc(x)}"`, x)); seen.add(x.toLowerCase()); }
+    for (const x of TYPICAL) if (textHits.length < 5 && !seen.has(x.toLowerCase()) && matches(qt, qToks(x), partial)) textHits.push(sgRow('q', IC.q, hl(x, qt, partial), '', `data-q="${esc(x)}"`, x));
+    // приборы и документы по названию — искать только в них
+    const devHits = [];
+    if (!scope || scope.type === 'section') {
+      for (const v of devices().values()) if (devHits.length < 3 && matches(qt, qToks(v.name), partial) && (!ids || v.docs.some(d => ids.has(d.id)))) devHits.push(sgRow('dev', IC.dev, hl(v.name, qt, partial), 'искать в приборе', `data-dev="${esc(v.name)}"`));
+      for (const d of docs.values()) if (devHits.length < 4 && !d.device && d.kind !== 'note' && (!ids || ids.has(d.id)) && matches(qt, qToks(d.name), partial)) devHits.push(sgRow('doc', IC.doc, hl(d.name, qt, partial), 'искать в документе', `data-doc="${esc(d.id)}"`));
+    }
+    // заголовки разделов: открыть раздел сразу
+    const hs = [];
+    for (const h of headIndex()) {
+      if (ids && !ids.has(h.c.docId)) continue;
+      if (!matches(qt, h.toks, partial)) continue;
+      const startsWith = h.toks[0] && tokMatch(qt[0], h.toks[0], partial && qt.length === 1) ? 1 : 0;
+      hs.push({ h, sc: startsWith * 2 - h.toks.length / 20 });
+    }
+    hs.sort((a, b) => b.sc - a.sc);
+    const headHits = hs.slice(0, 5).map(({ h }) => sgRow('head', IC.sec, hl(h.t, qt, partial), `${esc(h.c.docName)}${h.c.kind === 'pdf' && h.c.pages && h.c.pages.length ? ` · с. ${h.c.pages[0]}` : ''}`, `data-ci="${h.ci}"`));
+    if (textHits.length) html += textHits.join('');
+    if (devHits.length) html += devHits.join('');
+    if (headHits.length) html += '<div class="sg-h">Разделы документов</div>' + headHits.join('');
+    box.innerHTML = html;
+  }
+  $('#sugg').addEventListener('click', e => {
+    const f = e.target.closest('[data-fill]');
+    if (f) { const q = $('#q'); q.value = f.dataset.fill + ' '; q.focus(); $('#qClear').hidden = false; suggest(); return; }
+    const r = e.target.closest('[data-q],[data-dev],[data-doc],[data-ci]'); if (!r) return;
+    if (r.dataset.q !== undefined) { $('#q').value = r.dataset.q; submit(); }
+    else if (r.dataset.dev !== undefined) { scope = { type: 'device', name: r.dataset.dev }; afterScope(); }
+    else if (r.dataset.doc !== undefined) { const d = docs.get(r.dataset.doc); if (d) { scope = { type: 'doc', id: d.id, name: d.name }; afterScope(); } }
+    else if (r.dataset.ci !== undefined) { const c = E.chunks[+r.dataset.ci]; if (c) { remember($('#q').value); openResult({ chunk: c, marks: new Set(), page: (c.pages || [])[0], passage: '' }); } }
+  });
+  function afterScope() {
+    // слова названия прибора из строки убираются: дальше — вопрос по прибору
+    const q = $('#q'); q.value = ''; $('#qClear').hidden = true; $('#results').innerHTML = ''; $('#understood').innerHTML = '';
+    q.placeholder = `Вопрос по «${scope.name}»…`; renderScope(); sugOn = true; suggest(); q.focus();
+  }
+  function submit() { clearTimeout(qTimer); const q = $('#q').value.trim(); if (!q) return; sugOn = false; suggest(); remember(q); run(); $('#q').blur(); }
+  $('#sForm').addEventListener('submit', e => { e.preventDefault(); submit(); });
+  $('#q').addEventListener('input', () => { sugOn = true; $('#qClear').hidden = !$('#q').value; suggest(); clearTimeout(qTimer); qTimer = setTimeout(run, 350); });
+  $('#q').addEventListener('focus', () => { if (!sugOn) { sugOn = true; suggest(); } });
+  $('#qClear').addEventListener('click', () => { $('#q').value = ''; $('#qClear').hidden = true; $('#results').innerHTML = ''; $('#understood').innerHTML = ''; last = null; sugOn = true; suggest(); $('#q').focus(); });
+  const title = c => [c.title || (c.kind === 'pdf' ? 'Начало документа' : c.kind === 'image' ? 'Текст на фото' : (c.text || '').split('\n')[0].slice(0, 80)), c.sub].filter(Boolean).join(' › ');
+  const pageBadge = (c, p) => c.kind === 'note' ? '<span class="pg">запись</span>' : c.kind === 'image' ? '<span class="pg ocr">фото</span>'
+    : c.kind === 'pdf' ? `<span class="pg${c.ocr ? ' ocr' : ''}">с. ${p || (c.pages.length > 1 ? c.pages[0] + '–' + c.pages[c.pages.length - 1] : c.pages[0])}${c.ocr ? ' · распозн.' : ''}</span>` : '';
+  const look = a => a.replace(/[авекмнорстух]/g, c => 'abekmhopctyx'['авекмнорстух'.indexOf(c)]);
+  const chip = g => {
+    const seen = new Set(), a = g.alts.filter(x => !seen.has(look(x)) && seen.add(look(x)));
+    return `<span class="chip">${esc(a.slice(0, 3).join(' / '))}${a.length > 3 ? ` <span class="more">+${a.length - 3}</span>` : ''}${g.fz ? ` <span class="more" title="похожие слова в распознанном тексте">≈${g.fz.length}</span>` : ''}</span>`;
+  };
+  function run() {
+    const q = $('#q').value.trim();
+    if (!q || !docs.size) { $('#results').innerHTML = ''; $('#understood').innerHTML = ''; last = null; return; }
+    const ids = scopeIds();
+    last = E.search(q, ids ? 500 : 20);
+    if (ids) { last.results = last.results.filter(x => ids.has(x.chunk.docId)).slice(0, 20); last.total = last.results.length; }
+    const fixed = last.fixes.length ? 'Исправлено: ' + last.fixes.map(f => `<span class="chip fix">${esc(f.from)} → ${esc(f.to)}</span>`).join('') + ' ' : '';
+    const kind = last.intents.length ? `<span class="chip kind">раздел: ${esc(last.intents.map(x => x.name).join(', '))}</span>` : '';
+    $('#understood').innerHTML = last.groups.length ? fixed + 'Ищу: ' + last.groups.filter(g => !g.pseudo).map(chip).join('') + kind + `<span>· ${last.total} фрагм. · ${last.ms} мс</span>` : 'В вопросе нет слов для поиска';
+    $('#results').innerHTML = last.results.length ? last.results.map((x, i) => {
+      const c = x.chunk, d = docs.get(c.docId) || {};
+      return `<article class="res" data-i="${i}" tabindex="0"><div class="meta"><span>${esc(c.docName)}</span>${pageBadge(c, x.page)}</div><h3>${esc(title(c))}</h3><p>${x.snippet}</p><span class="sec">${esc([d.section || 'без раздела', d.device].filter(Boolean).join(' · '))}${x.fit === 2 ? ' · подходящий раздел' : ''}</span></article>`;
+    }).join('') : `<p class="nothing">Ничего не нашлось${scope ? ` в «${esc(scope.name)}»` : ''}. Спросите другими словами${scope ? ', уберите ограничение' : ''} или добавьте синоним в словарь (Настройки).</p>`;
+  }
+  $('#results').addEventListener('click', e => { const a = e.target.closest('.res'); if (a && last) { remember($('#q').value); openResult(last.results[+a.dataset.i]); } });
+  $('#results').addEventListener('keydown', e => { const a = e.target.closest('.res'); if (a && last && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openResult(last.results[+a.dataset.i]); } });
+
+  /* ---------- просмотр: фрагмент и страница с подсветкой ---------- */
+  let view = null;
+  function openResult(x) {
+    if (!x) return;
+    const c = x.chunk, d = docs.get(c.docId); if (!d) return;
+    if (d.kind === 'note') { openNote(d.id); return; }
+    const words = new Set(); for (const p of x.marks) { const t = c.toks[1][p]; if (t) words.add(t.t); }
+    // у PDF со сдвинутой кириллицей («Ɋɭɤɨɜɨɞɫɬɜɨ») движок ищет по починенному тексту — текстовый слой страницы чинится так же
+    view = { d, x, page: x.page || (c.pages || [])[0] || 1, hlPage: x.page || (c.pages || [])[0] || 1, words, passage: flat(x.passage), unshift: c.kind === 'pdf' && shiftedCyr(d.pages) };
+    showViewer();
+  }
+  function openDoc(d, page) { view = { d, x: null, page: page || 1, hlPage: 0, words: new Set(), passage: '', unshift: false }; showViewer(); }
+  function showViewer() {
+    const { d, x } = view;
+    if (!isOpen('viewer')) push('viewer', () => { if (view && view.task) view.task.cancel(); view = null; });
+    $('#viewer').scrollTop = 0;
+    $('#vDoc').textContent = d.name;
+    $('#vSec').textContent = x ? title(x.chunk) : [d.section || 'без раздела', d.device].filter(Boolean).join(' · ');
+    $('#vFrag').hidden = !x || !x.marks.size && !x.passage;
+    if (x) { $('#vText').innerHTML = E.markup(x.chunk, x.marks); $('#vText').classList.add('clamp'); requestAnimationFrame(() => { const t = $('#vText'); $('#vTextMore').hidden = t.scrollHeight <= t.clientHeight + 4; }); }
+    const paged = d.kind === 'pdf' || d.kind === 'image';
+    $('#vPdf').hidden = !paged;
+    $('#vPlain').textContent = paged ? '' : (d.pages || []).join('\n\n').replace(/^## /gm, '');
+    if (!paged && x) { $('#vFrag').hidden = false; $('#vTextMore').hidden = true; $('#vText').classList.remove('clamp'); }
+    if (paged) drawPage();
+  }
+  $('#vTextMore').addEventListener('click', () => { $('#vText').classList.remove('clamp'); $('#vTextMore').hidden = true; });
+  $('#vMore').addEventListener('click', () => { if (view) materialSheet(view.d.id); });
+  const lit = (text, words) => tokenize(text).some(t => words.has(t.t));
+  // строка страницы входит в показанный отрывок: сравнение без пробелов, переносов и знаков, строка не короче 4 букв и цифр
+  const flat = s => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, '');
+  const inPassage = text => { const f = flat(text); return !!view.passage && f.length >= 4 && view.passage.includes(f); };
+  // самый длинный участок подряд идущих строк из отрывка (между ними — не больше трёх чужих)
+  function passageRun(list) {
+    const ok = list.map(([t]) => (flat(t).length < 4 ? 0 : inPassage(t) ? 1 : -1));
+    let best = [0, -1, 0], i = 0;
+    while (i < ok.length) {
+      if (ok[i] !== 1) { i++; continue; }
+      let j = i, gap = 0, n = 0, end = i;
+      for (; j < ok.length; j++) { if (ok[j] === 1) { n++; gap = 0; end = j; } else if (ok[j] === -1 && ++gap > 3) break; }
+      if (n > best[2]) best = [i, end, n];
+      i = end + 1;
+    }
+    return best[2] ? list.slice(best[0], best[1] + 1).filter((x, k) => ok[best[0] + k] === 1) : [];
+  }
+  function pickLines(list, pageNo) {
+    if (!view || (!view.words.size && !view.passage)) return [];
+    const own = pageNo === view.hlPage ? passageRun(list) : [];
+    return own.length ? own : list.filter(([t]) => lit(t, view.words));
+  }
+  function highlight(g, W, H, rects) {
+    g.save(); g.fillStyle = 'rgba(255, 214, 10, 0.35)'; g.strokeStyle = 'rgba(240, 162, 74, 0.95)'; g.lineWidth = Math.max(2, W / 500);
+    for (const r of rects) {
+      const q = r.length === 8 ? r : [r[0], r[1], r[2], r[1], r[2], r[3], r[0], r[3]];
+      g.beginPath(); for (let i = 0; i < 8; i += 2) g[i ? 'lineTo' : 'moveTo'](q[i] * W, q[i + 1] * H); g.closePath(); g.fill(); g.stroke();
+    }
+    g.restore();
+  }
+  // страница PDF или фото на холст шириной targetW (не больше maxPx точек) с подсветкой найденного
+  async function renderInto(cv, d, pageNo, targetW, maxPx) {
+    const tok = cv._tok = (cv._tok || 0) + 1;
+    const buf = await B.fileOf(d.id);
+    if (!buf || (d.kind === 'pdf' && !B.hasPdf)) return false;
+    const p = pageNo - 1, rects = [], lines = d.ocrLines && d.ocrLines[p];
+    if (lines) for (const [, l] of pickLines(lines.map(l => [l.t, l]), pageNo)) rects.push(l.q || [l.x0, l.y0, l.x1, l.y1]);
+    if (d.kind === 'image') {
+      const bmp = await createImageBitmap(new Blob([buf], { type: d.mime || 'image/jpeg' }));
+      if (tok !== cv._tok) { bmp.close && bmp.close(); return false; }
+      let s = Math.min(1, targetW / bmp.width); if (bmp.width * bmp.height * s * s > maxPx) s = Math.sqrt(maxPx / (bmp.width * bmp.height));
+      cv.width = Math.round(bmp.width * s); cv.height = Math.round(bmp.height * s);
+      const g = cv.getContext('2d'); g.drawImage(bmp, 0, 0, cv.width, cv.height); bmp.close && bmp.close();
+      highlight(g, cv.width, cv.height, rects);
+      return true;
+    }
+    const pdf = await B.pdfOf(d.id, buf), page = await pdf.getPage(pageNo), s1 = page.getViewport({ scale: 1 });
+    if (tok !== cv._tok) return false;
+    let scale = targetW / s1.width; if (s1.width * s1.height * scale * scale > maxPx) scale = Math.sqrt(maxPx / (s1.width * s1.height));
+    const vp = page.getViewport({ scale });
+    if (cv._task) { try { cv._task.cancel(); } catch (e) {} }
+    // рисуется на запасном холсте и переносится целиком: при листании нет пустого белого кадра
+    const off = document.createElement('canvas'); off.width = Math.floor(vp.width); off.height = Math.floor(vp.height);
+    const task = page.render({ canvasContext: off.getContext('2d'), viewport: vp }); cv._task = task;
+    try { await task.promise; } finally { if (cv._task === task) cv._task = null; }
+    if (tok !== cv._tok) return false;
+    const tc = await page.getTextContent();
+    const items = tc.items.filter(it => it.str && it.transform).map(it => [view && view.unshift ? unshiftCyr(it.str) : it.str, it]);
+    for (const [, it] of pickLines(items, pageNo)) { const [x1, y1, x2, y2] = B.vpRect(vp, it); rects.push([x1 / off.width, y1 / off.height, x2 / off.width, y2 / off.height]); }
+    if (tok !== cv._tok) return false;
+    cv.width = off.width; cv.height = off.height;
+    const g = cv.getContext('2d'); g.drawImage(off, 0, 0); off.width = off.height = 0;
+    highlight(g, cv.width, cv.height, rects);
+    return true;
+  }
+  async function drawPage() {
+    if (!view) return;
+    const d = view.d, n = Math.max((d.pages || []).length, 1), p = view.page - 1, img = d.kind === 'image';
+    $('#vPg').textContent = img ? '' : `с. ${view.page} из ${n}`;
+    $('#vPrev').hidden = $('#vNext').hidden = img;
+    $('#vPrev').disabled = view.page <= 1; $('#vNext').disabled = view.page >= n;
+    const plan = d.ocrPlan && d.ocrPlan.find(j => j.p === p);
+    $('#vOcr').hidden = !B.hasOcr; $('#vOcr').textContent = plan && plan.done ? 'Распознать заново' : 'Распознать';
+    const what = !plan ? '' : plan.kind === 'photo' ? 'Текст фото' : plan.kind === 'scan' ? 'Текст страницы' : 'Текст картинок на этой странице';
+    $('#vNote').textContent = plan && plan.done && !plan.error ? `${what} распознан на телефоне (${plan.engine === 'pp' ? 'PP-OCRv5' : 'Tesseract'}${plan.sec ? ', ' + plan.sec + ' с' : ''}) — возможны ошибки в буквах.` : '';
+    const box = $('#vBox'), cv = $('#vCanvas'), dpr = window.devicePixelRatio || 1;
+    try {
+      const ok = await renderInto(cv, d, view.page, (box.clientWidth || 360) * dpr, 9e6);
+      if (ok === false && !(await B.fileOf(d.id))) { box.hidden = true; $('#vNote').textContent = 'Страницу показать не получилось — файла нет на устройстве. Выше текст найденного фрагмента.'; return; }
+      box.hidden = false;
+    } catch (e) { if (!e || e.name !== 'RenderingCancelledException') { $('#vNote').textContent = 'Страницу показать не получилось — выше текст найденного фрагмента.'; console.warn(e); } }
+  }
+  $('#vPrev').addEventListener('click', () => { if (view && view.page > 1) { view.page--; drawPage(); } });
+  $('#vNext').addEventListener('click', () => { if (view && view.page < view.d.pages.length) { view.page++; drawPage(); } });
+  $('#vOcr').addEventListener('click', async () => {
+    if (!view) return; const d = view.d;
+    $('#vOcr').disabled = true; $('#vNote').textContent = 'Распознаю страницу…';
+    await B.recognizePage(d.id, view.page - 1); $('#vOcr').disabled = false;
+    if (view) drawPage();
+  });
+  $('#vBox').addEventListener('click', openFull);
+
+  /* ---------- страница на весь экран: щипок, два касания, перетаскивание, свайп ---------- */
+  const fz = { s: 1, tx: 0, ty: 0, bw: 0, bh: 0, W: 0, H: 0 };
+  const fWrap = $('#fWrap'), fStage = $('#fStage');
+  function openFull() {
+    if (!view) return;
+    $('#full').classList.remove('bare');
+    push('full', () => { if (isOpen('viewer') && view) drawPage(); });
+    renderFull();
+  }
+  async function renderFull() {
+    if (!view) return;
+    const d = view.d, n = Math.max((d.pages || []).length, 1), img = d.kind === 'image';
+    $('#fTitle').textContent = d.name; $('#fPg').textContent = img ? '' : `${view.page} / ${n}`;
+    $('#fPrev').hidden = $('#fNext').hidden = img; $('#fPrev').disabled = view.page <= 1; $('#fNext').disabled = view.page >= n;
+    const W = innerWidth, H = innerHeight, dpr = window.devicePixelRatio || 1, cv = $('#fCanvas');
+    try {
+      // запас на приближение: холст в 2,5 раза шире экрана, но не больше 12 млн точек (предел холста на iPhone — 16,7 млн)
+      const ok = await renderInto(cv, d, view.page, Math.min(4096, W * dpr * 2.5), 12e6);
+      if (!ok) return;
+    } catch (e) { if (!e || e.name !== 'RenderingCancelledException') toast('Страницу показать не получилось.', 'err'); return; }
+    const a = cv.width / cv.height; let bw = W, bh = W / a; if (bh > H) { bh = H; bw = H * a; }
+    Object.assign(fz, { bw, bh, W, H }); fWrap.style.width = bw + 'px'; fWrap.style.height = bh + 'px';
+    fit();
+  }
+  function fit() { fz.s = 1; fz.tx = (fz.W - fz.bw) / 2; fz.ty = (fz.H - fz.bh) / 2; apply(); }
+  function clampT() {
+    const cw = fz.bw * fz.s, ch = fz.bh * fz.s;
+    fz.tx = cw <= fz.W ? (fz.W - cw) / 2 : Math.min(0, Math.max(fz.W - cw, fz.tx));
+    fz.ty = ch <= fz.H ? (fz.H - ch) / 2 : Math.min(0, Math.max(fz.H - ch, fz.ty));
+  }
+  function apply(anim) { clampT(); fWrap.style.transition = anim ? 'transform .2s ease-out' : 'none'; fWrap.style.transform = `translate(${fz.tx}px,${fz.ty}px) scale(${fz.s})`; }
+  function zoomAt(px, py, ns, anim) { ns = Math.max(1, Math.min(6, ns)); const cx = (px - fz.tx) / fz.s, cy = (py - fz.ty) / fz.s; fz.s = ns; fz.tx = px - cx * ns; fz.ty = py - cy * ns; apply(anim); }
+  function fPage(dir) {
+    if (!view || view.d.kind === 'image') return;
+    const n = view.d.pages.length, np = view.page + dir; if (np < 1 || np > n) return;
+    view.page = np; renderFull();
+  }
+  const ptrs = new Map(); let g0 = null, tapT = 0, lastTap = null;
+  fStage.addEventListener('pointerdown', e => {
+    fStage.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()];
+      g0 = { pinch: true, d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, s: fz.s, tx: fz.tx, ty: fz.ty };
+    } else if (ptrs.size === 1) g0 = { x: e.clientX, y: e.clientY, tx: fz.tx, ty: fz.ty, t: Date.now(), moved: false };
+  });
+  fStage.addEventListener('pointermove', e => {
+    if (!ptrs.has(e.pointerId) || !g0) return;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (g0.pinch && ptrs.size >= 2) {
+      const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const ns = Math.max(1, Math.min(6, g0.s * d / Math.max(1, g0.d)));
+      const cx = (g0.mx - g0.tx) / g0.s, cy = (g0.my - g0.ty) / g0.s;
+      fz.s = ns; fz.tx = mx - cx * ns; fz.ty = my - cy * ns; apply();
+    } else if (!g0.pinch) {
+      const dx = e.clientX - g0.x, dy = e.clientY - g0.y;
+      if (Math.abs(dx) + Math.abs(dy) > 8) g0.moved = true;
+      if (fz.s > 1.02) { fz.tx = g0.tx + dx; fz.ty = g0.ty + dy; apply(); }
+      else fWrap.style.transform = `translate(${fz.tx + dx * 0.35}px,${fz.ty}px)`;   // при обычном размере страница чуть следует за пальцем
+    }
+  });
+  function endPtr(e) {
+    if (!ptrs.has(e.pointerId)) return;
+    ptrs.delete(e.pointerId);
+    if (!g0) return;
+    if (g0.pinch) {
+      if (ptrs.size === 1) { const [a] = [...ptrs.values()]; g0 = { x: a.x, y: a.y, tx: fz.tx, ty: fz.ty, t: Date.now(), moved: true }; }
+      else if (!ptrs.size) { g0 = null; if (fz.s < 1.05) { fz.s = 1; apply(true); } }
+      return;
+    }
+    if (ptrs.size) return;
+    const dx = e.clientX - g0.x, dy = e.clientY - g0.y, dt = Date.now() - g0.t, gs = g0; g0 = null;
+    if (!gs.moved && dt < 350) {
+      // касание: два подряд — приблизить или вписать, одно — спрятать или показать панели
+      const now = Date.now();
+      if (lastTap && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40) {
+        clearTimeout(tapT); lastTap = null;
+        if (fz.s > 1.05) { fz.s = 1; apply(true); } else zoomAt(e.clientX, e.clientY, 2.5, true);
+      } else {
+        lastTap = { t: now, x: e.clientX, y: e.clientY };
+        tapT = setTimeout(() => { lastTap = null; $('#full').classList.toggle('bare'); }, 330);
+      }
+      return;
+    }
+    if (fz.s <= 1.02) {
+      if (Math.abs(dx) > 60 && Math.abs(dx) > 1.5 * Math.abs(dy)) fPage(dx < 0 ? 1 : -1);
+      else apply(true);
+    }
+  }
+  fStage.addEventListener('pointerup', endPtr); fStage.addEventListener('pointercancel', endPtr);
+  fStage.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, fz.s * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
+  $('#fClose').addEventListener('click', back);
+  $('#fPrev').addEventListener('click', () => fPage(-1)); $('#fNext').addEventListener('click', () => fPage(1));
+  $('#fFit').addEventListener('click', () => { fz.s = 1; apply(true); });
+  document.addEventListener('keydown', e => { if (top() !== 'full') return; if (e.key === 'ArrowRight') fPage(1); else if (e.key === 'ArrowLeft') fPage(-1); });
+  window.addEventListener('resize', () => { if (top() === 'full') { clearTimeout(fz.rt); fz.rt = setTimeout(renderFull, 200); } });
+
+  /* ---------- настройки ---------- */
+  function openSettings() {
+    push('setScreen'); $('#setScreen').scrollTop = 0;
+    renderSetSections();
+    document.querySelectorAll('#engSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.eng === B.engine)));
+    $('#setOcr').hidden = !B.hasOcr;
+    $('#synText').value = B.synonyms;
+    $('#setStore').textContent = `${docs.size} ${plural(docs.size, 'материал', 'материала', 'материалов')}`;
+    B.storageInfo().then(s => { if (s && s.usage) $('#setStore').textContent += ` · занято ${Math.round(s.usage / 1048576)} МБ${s.quota ? ` из ${Math.round(s.quota / 1048576)}` : ''}`; });
+  }
+  function renderSetSections() {
+    if (!isOpen('setScreen')) return;
+    const cnt = new Map(); for (const d of docs.values()) if (d.section) cnt.set(d.section, (cnt.get(d.section) || 0) + 1);
+    $('#setSections').innerHTML = sections.map(s => `<button type="button" data-s="${esc(s)}">${esc(s)}<span>${cnt.get(s) || 0}</span></button>`).join('');
+  }
+  $('#setSections').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (b) sectionSheet(b.dataset.s); });
+  $('#setAddSection').addEventListener('click', () => newSectionSheet());
+  $('#engSeg').addEventListener('click', e => { const b = e.target.closest('[data-eng]'); if (!b) return; B.setEngine(b.dataset.eng); document.querySelectorAll('#engSeg button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); });
+  $('#ocrAll').addEventListener('click', () => { const n = B.recognizeAll(); toast(n ? `В очереди распознавания: ${n} стр. и фото.` : 'Распознавать нечего — всё прочитано.', n ? 'ok' : ''); });
+  $('#synSave').addEventListener('click', () => { B.setSynonyms($('#synText').value); toast('Словарь синонимов обновлён.', 'ok'); });
+  $('#synReset').addEventListener('click', () => { $('#synText').value = B.DEFAULT_SYNONYMS; B.setSynonyms(B.DEFAULT_SYNONYMS); toast('Вернул стандартный словарь.', 'ok'); });
+  $('#libExport').addEventListener('click', () => B.exportText());
+
+  /* ---------- изменения библиотеки ---------- */
+  B.on('change', () => {
+    heads = null;
+    renderHome();
+    if (isOpen('devScreen')) renderDevice();
+    if (isOpen('noteScreen')) renderNote();
+    if (view && !docs.has(view.d.id) && top() === 'viewer') back();
+    if (top() === 'searchScreen' && sugOn) suggest();
+  });
+
+  /* ---------- запуск ---------- */
+  renderHome();
+  (async () => {
+    const r = await B.init();
+    syncSections(); renderHome();
+    if (r.synAdded) toast(`В ваш словарь синонимов добавлены новые строки из стандартного: ${r.synAdded}.`, 'ok');
+    if (!B.hasPdf) toast('Модуль чтения PDF не загрузился. Откройте приложение один раз при интернете — дальше работает без сети.', 'warn');
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  })();
+})();

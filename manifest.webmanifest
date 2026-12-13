@@ -1,13 +1,13 @@
 {
   "name": "ТОиР-справочник",
   "short_name": "ТОиР",
-  "description": "Справочник документации приборов КИПиА",
+  "description": "Личный офлайн-справочник ТОиР и КИПиА: документы, заметки, неисправности, поиск своими словами",
   "lang": "ru",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f4f6f8",
-  "theme_color": "#1f4e79",
+  "background_color": "#07101b",
+  "theme_color": "#07101b",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Собирает одностраничную копию поиска для артефакта Claude «Офлайн-поиск ТОиР» из poisk.html и движка:
    движок встраивается в страницу, а то, что нужно только PWA на GitHub Pages
-   (манифест, иконки, service worker, ссылка «← Каталог»), убирается.
+   (манифест, иконки, service worker, ссылка «← Справочник»), убирается.
    Без ключей распознавания в копии нет: фото и сканы ищутся по названию. Запуск из корня репозитория:
      node tools/artefakt.js > artefakt.html          одна страница, без распознавания
      node tools/artefakt.js --ocr <папка>            страница с распознаванием: <папка>/index.html и рядом
@@ -35,7 +35,7 @@ for (const line of [
   '<link rel="apple-touch-icon" href="icons/icon-192.png">\n',
   '<meta name="apple-mobile-web-app-capable" content="yes">\n',
   '<meta name="apple-mobile-web-app-title" content="ТОиР">\n',
-  '  <a class="back" href="./">← Каталог</a>\n',
+  '  <a class="back" href="./">← Справочник</a>\n',
   "  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}\n",
   "  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});\n"
 ]) cut(line, '');
