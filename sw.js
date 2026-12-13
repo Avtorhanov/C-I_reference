@@ -1,5 +1,5 @@
 /* Service worker: приложение работает без интернета.
- * Оболочка приложения берётся из кэша, каталог — сначала из сети, при её отсутствии из кэша.
+ * Оболочка приложения (справочник index.html и стенд поиска poisk.html) берётся из кэша.
  * Модуль чтения PDF (pdf.js с cdnjs) кэшируется при первом открытии и дальше берётся из кэша.
  * Распознавание (js/ocr/, js/vendor/, ~40 МБ: Tesseract и PP-OCRv5 с моделями) скачивается в кэш при установке,
  * не задерживая её; если сеть оборвалась — докачивается при первом распознавании и дальше берётся из кэша.
@@ -9,23 +9,26 @@
  *          текст распознанной картинки встаёт после заголовка страницы.
  * toir-v7: отрывок — абзац со словами вопроса, просмотр открывает его страницу и подсвечивает его строки; прибор по подписи; словарь 6.
  * toir-v6: PDF со сдвинутой кириллицей («Ɋɭɤɨɜɨɞɫɬɜɨ», битый ToUnicode) чинится в движке и при подсветке в просмотре.
+ * toir-v8: артефакт с распознаванием, словарь 6.
+ * toir-v9: справочник и поиск — одно приложение (index.html, js/biblioteka.js, js/spravochnik.js, css/app.css):
+ *          разделы одним уровнем, экран поиска с подсказками, страница на весь экран; каталог v1 убран.
  */
-var VERSION = 'toir-v8';
+var VERSION = 'toir-v9';
 var OCR_CACHE = 'toir-ocr-1';   // модели — в своём кэше: при обновлении приложения 40 МБ не скачиваются заново
 var SHELL = [
   './',
   'index.html',
   'poisk.html',
-  'css/style.css',
-  'js/app.js',
+  'css/app.css',
+  'js/biblioteka.js',
+  'js/spravochnik.js',
   'js/search/engine.js',
   'js/ocr/ocr.js',
   'js/ocr/tess-worker.js',
   'js/ocr/pp-worker.js',
   'manifest.webmanifest',
   'icons/icon-192.png',
-  'icons/icon-512.png',
-  'data/catalog.json'
+  'icons/icon-512.png'
 ];
 // Модели распознавания: тяжёлые, поэтому не мешают установке. Сборка Tesseract без SIMD (для старых телефонов)
 // скачивается только там, где она нужна.
@@ -87,18 +90,6 @@ self.addEventListener('fetch', function (e) {
 
   if (url.origin === 'https://cdnjs.cloudflare.com' && url.pathname.indexOf('/ajax/libs/pdf.js/') === 0) { cacheFirst(e, e.request.url); return; }
   if (url.origin !== location.origin) return; // остальные внешние ссылки (Диск, шрифты) не трогаем
-
-  if (url.pathname.endsWith('/data/catalog.json')) {
-    // Каталог: сеть → кэш
-    e.respondWith(
-      fetch(e.request).then(function (res) {
-        var copy = res.clone();
-        caches.open(VERSION).then(function (c) { c.put('data/catalog.json', copy); });
-        return res;
-      }).catch(function () { return caches.match('data/catalog.json'); })
-    );
-    return;
-  }
 
   // Модели распознавания: кэш → сеть с сохранением (докачка после оборванной установки)
   if (/\/js\/ocr\/(tesseract|ppocr)\/|\/js\/vendor\//.test(url.pathname)) { cacheFirst(e, null, OCR_CACHE); return; }

@@ -10,12 +10,14 @@
 
 ## Где что
 ```
-poisk.html            прототип поиска по файлам (библиотека, распознавание, заметки, словарь)
+index.html            справочник — одно приложение: разделы, приборы, материалы, поиск с подсказками, просмотр, страница на весь экран
+js/biblioteka.js      ядро библиотеки без интерфейса: IndexedDB toir-poisk, чтение PDF/фото/текста, очередь распознавания, словарь, выгрузка
+js/spravochnik.js     интерфейс справочника; css/app.css — его оформление
+poisk.html            стенд поиска одной страницей (та же база); на нём tools/vygruzka.js и tools/artefakt.js — DOM не ломать
 js/search/engine.js   ядро поиска, без зависимостей; SYNONYMS_VERSION и стандартный словарь здесь
 js/ocr/               распознавание: ocr.js, tess-worker.js, pp-worker.js; модели tesseract/, ppocr/
 js/vendor/            ONNX Runtime Web 1.18.0 — без проверки на iPhone и в APK не менять
 sw.js                 офлайн: VERSION (кэш приложения), OCR_CACHE (кэш моделей)
-index.html, js/app.js, data/catalog.json, css/   каталог v1 (прежний курс)
 proverka-fajlov.html  тестовая страница доступа к файлам
 tests/                наборы вопросов, библиотеки, check.js, vse.js, эталон itog/
 tools/artefakt.js     сборка одностраничного артефакта поиска
@@ -37,6 +39,8 @@ docs/                 документы проекта, карточки при
 - Изменил файлы приложения — увеличить `VERSION` в sw.js; заменил модели — ещё `OCR_CACHE`.
 - Проверка страницы в браузере в песочнице Claude: cdnjs закрыт, pdf.js подменять через Playwright route на pdfjs-dist 6.2 из /opt/npm-tools; service worker выключать (`serviceWorkers: 'block'`). Playwright: `PLAYWRIGHT=/opt/npm-tools/node_modules/playwright CHROME=/usr/bin/google-chrome`.
 - Стенд распознавания: `node tools/ocr-stend/run.js --profiles scan200,photoHard --engines auto,tess,pp`.
+- Чтение PDF и очередь распознавания есть в двух местах: js/biblioteka.js (приложение) и poisk.html (стенд). Правишь одно — перенеси в другое.
+- Проверка приложения в Playwright: те же правила, pdf.js 6.2 подставляется после загрузки страницы (ядро берёт window.pdfjsLib при первом чтении PDF); окно 390×844, isMobile, hasTouch.
 - Код пользователю — целыми файлами с путём в репозитории.
 
 ## Ветки и PR
