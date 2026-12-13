@@ -14,6 +14,8 @@ index.html            справочник — одно приложение: р
 js/biblioteka.js      ядро библиотеки без интерфейса: IndexedDB toir-poisk, чтение PDF/фото/текста, очередь распознавания, словарь, выгрузка
 js/spravochnik.js     интерфейс справочника; css/app.css — его оформление
 poisk.html            стенд поиска одной страницей (та же база); на нём tools/vygruzka.js и tools/artefakt.js — DOM не ломать
+android/              APK: WebView + мост window.ToirAndroid (файлы и папки без копии, /saf?u=…); ключ android/toir.keystore не менять
+.github/workflows/apk.yml, tools/apk-www.sh   сборка APK в GitHub Actions → выпуск apk-<ветка>
 js/search/engine.js   ядро поиска, без зависимостей; SYNONYMS_VERSION и стандартный словарь здесь
 js/ocr/               распознавание: ocr.js, tess-worker.js, pp-worker.js; модели tesseract/, ppocr/
 js/vendor/            ONNX Runtime Web 1.18.0 — без проверки на iPhone и в APK не менять
@@ -41,6 +43,7 @@ docs/                 документы проекта, карточки при
 - Стенд распознавания: `node tools/ocr-stend/run.js --profiles scan200,photoHard --engines auto,tess,pp`.
 - Чтение PDF и очередь распознавания есть в двух местах: js/biblioteka.js (приложение) и poisk.html (стенд). Правишь одно — перенеси в другое.
 - Проверка приложения в Playwright: те же правила, pdf.js 6.2 подставляется после загрузки страницы (ядро берёт window.pdfjsLib при первом чтении PDF); окно 390×844, isMobile, hasTouch.
+- APK локально не собрать (нет Android SDK и сети): пушить ветку и смотреть сборку через `gh api repos/Avtorhanov/C-I_reference/actions/runs?branch=<ветка>`; скачать APK — `gh api -H "Accept: application/octet-stream" repos/…/releases/assets/<id>` (gh release download не работает). Мост ToirAndroid в Playwright имитируется через addInitScript, /saf — своим сервером.
 - Код пользователю — целыми файлами с путём в репозитории.
 
 ## Ветки и PR
