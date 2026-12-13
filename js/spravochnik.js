@@ -70,12 +70,14 @@
   function metaOf(d, ctx = {}) {
     const k = kindOf(d), parts = [];
     if (k === 'doc') parts.push(d.kind === 'pdf' ? `PDF · ${d.pages.length} стр.` : 'Текст');
+    if (d.src && !d.missing) parts.push('на телефоне');
     else if (k === 'photo') parts.push('Фото');
     else if (k === 'note') parts.push('Заметка · ' + day(d.changed || d.added));
     else parts.push((k === 'fixed' ? 'Устранена' : 'Не решена') + ' · ' + day(d.changed || d.added));
     if (ctx.dev && d.device) parts.push(d.device);
     if (ctx.sec) parts.push(d.section || 'без раздела');
     const out = parts.map(esc), o = ocrState(d); if (o) out.push(o);       // ocrState — уже разметка
+    if (d.missing) out.push('<span class="wait">файл не найден на месте</span>');
     return out.join(' · ');
   }
   const devKey = s => String(s || '').trim().toLowerCase().replace(/ё/g, 'е');
@@ -252,7 +254,8 @@
       ${act('open', IC.open, 'Открыть')}${note ? act('edit', IC.edit, 'Изменить') : act('find', IC.q, 'Искать в нём')}
       ${act('move', IC.move, 'Раздел и прибор', [d.section || 'без раздела', d.device || 'без прибора'].join(' · '))}
       ${note ? '' : act('ren', IC.edit, 'Переименовать')}${pend ? act('ocr', IC.ocr, 'Распознать', 'сканы и картинки, в фоне') : ''}
-      ${act('del', IC.del, 'Удалить', '', 'danger')}</div>`, sh => {
+      ${d.src && B.native ? act('relink', IC.doc, 'Указать файл заново', d.missing ? 'файл переместили или переименовали' : d.src.path ? d.src.path + '/' + d.src.name : d.src.name) : ''}
+      ${act('del', IC.del, d.src ? 'Убрать из справочника' : 'Удалить', d.src ? 'файл на телефоне останется' : '', 'danger')}</div>`, sh => {
       sh.querySelector('.acts').addEventListener('click', e => {
         const b = e.target.closest('[data-a]'); if (!b) return;
         const a = b.dataset.a;
@@ -262,12 +265,18 @@
         else if (a === 'move') placeSheet({ title: 'Раздел и прибор', docs: [d] });
         else if (a === 'ren') renameSheet(d);
         else if (a === 'ocr') { B.recognizeDoc(id); back(); toast('Распознаю в фоне — текст будет искаться вместе с остальным.', 'ok'); }
+        else if (a === 'relink') closeThen(() => relinkDoc(d));
         else if (a === 'del') {
           if (!b.classList.contains('arm')) { b.classList.add('arm'); b.querySelector('.t').firstChild.textContent = 'Точно удалить?'; return; }
           closeThen(() => removeWithUndo([d]));
         }
       });
     });
+  }
+  async function relinkDoc(d) {
+    const l = await B.native.pickFiles(false); if (!l || !l[0]) return;
+    await B.relink(d, l[0]); toast('Файл указан.', 'ok');
+    if (view && view.d.id === d.id) drawPage();
   }
   async function removeWithUndo(list) {
     const kept = [];
@@ -344,13 +353,16 @@
   function addMenu(p) {
     preset = p || { section: realSection(ui.section), device: '' };
     const where = [preset.section, preset.device].filter(Boolean).join(' · ');
-    openSheet(`<h3>Добавить${where ? ` — ${esc(where)}` : ''}</h3><p class="sub">Файлы читаются и распознаются на этом телефоне.</p><div class="acts">
-      ${act('files', IC.doc, 'Файлы', 'PDF, TXT, фото и сканы — можно пачкой')}${act('cam', IC.cam, 'Снять фото', 'шильдик, страница, схема')}
+    const N = B.native;
+    openSheet(`<h3>Добавить${where ? ` — ${esc(where)}` : ''}</h3><p class="sub">${N ? 'Файлы не копируются: справочник запоминает, где они лежат, и хранит только текст для поиска.' : 'Файлы читаются и распознаются на этом телефоне.'}</p><div class="acts">
+      ${N ? act('nfiles', IC.doc, 'Файлы с телефона', 'PDF, TXT, фото и сканы — можно пачкой, остаются на месте') + act('folder', IC.move, 'Папка с документами', 'вся папка; новые файлы — «Обновить» в настройках') : act('files', IC.doc, 'Файлы', 'PDF, TXT, фото и сканы — можно пачкой')}${act('cam', IC.cam, 'Снять фото', 'шильдик, страница, схема')}
       ${act('note', IC.note, 'Заметка', 'что делали, что помогло')}${act('fault', IC.fault, 'Неисправность', 'описание и устранение')}</div>`, sh => {
       sh.querySelector('.acts').addEventListener('click', e => {
         const b = e.target.closest('[data-a]'); if (!b) return;
         const a = b.dataset.a;
         if (a === 'files') { $('#file').click(); back(); }
+        else if (a === 'nfiles') closeThen(pickPhoneFiles);
+        else if (a === 'folder') closeThen(pickFolder);
         else if (a === 'cam') { $('#cam').click(); back(); }
         else closeThen(() => openEditor(null, { type: a, section: preset.section, device: preset.device }));
       });
@@ -359,11 +371,51 @@
   const pick = e => { const l = [...e.target.files]; e.target.value = ''; return l; };
   $('#file').addEventListener('change', e => { const l = pick(e); if (l.length) placeSheet({ files: l, section: preset ? preset.section : realSection(ui.section), device: preset ? preset.device : '', title: 'Куда положить', sub: 'Обязательно только выбрать файлы — раздел можно определить по тексту и поменять потом.' }); });
   $('#cam').addEventListener('change', e => { const l = pick(e); if (l.length) addFilesTo(l, preset ? preset.section : realSection(ui.section), preset ? preset.device : ''); });
+  /* APK: файлы и папки телефона без копии */
+  const SUPPORTED = f => /\.(pdf|txt|md|jpe?g|png|webp|heic|heif|bmp|gif)$/i.test(f.name) || /^(application\/pdf|text\/plain|image\/)/.test(f.mime || '');
+  const linkedUris = () => { const m = new Map(); for (const d of docs.values()) if (d.src) m.set(d.src.uri, d); return m; };
+  async function pickPhoneFiles() {
+    const list = await B.native.pickFiles(true); if (!list || !list.length) return;
+    const have = linkedUris(), fresh = list.filter(f => !have.has(f.uri));
+    if (!fresh.length) { toast('Эти файлы уже в справочнике.', ''); return; }
+    placeSheet({ files: fresh, section: preset ? preset.section : realSection(ui.section), device: preset ? preset.device : '', title: 'Куда положить', sub: `Файлы остаются на телефоне, в справочнике — только текст для поиска.${fresh.length < list.length ? ` Уже были: ${list.length - fresh.length}.` : ''}` });
+  }
+  async function pickFolder() {
+    const f = await B.native.pickFolder(); if (!f) return;
+    const all = B.native.listFolder(f.uri);
+    if (!all) { toast('Папку прочитать не получилось — выберите её ещё раз.', 'err'); return; }
+    const files = all.filter(SUPPORTED), have = linkedUris(), fresh = files.filter(x => !have.has(x.uri));
+    renderSetFolders();
+    if (!fresh.length) { toast(files.length ? `В папке «${f.name}» новых файлов нет.` : `В папке «${f.name}» нет PDF, TXT и фото.`, ''); return; }
+    placeSheet({ files: fresh, section: '', device: '', title: `Папка «${f.name}»`, sub: `Файлов: ${fresh.length}${files.length > fresh.length ? ` (ещё ${files.length - fresh.length} уже в справочнике)` : ''}. Файлы остаются на месте. Если вложенная папка называется как раздел, файлы лягут в него, остальные — по тексту.` });
+  }
+  // «Обновить»: новые файлы папки — в справочник, изменённые — перечитать, пропавшие — отметить
+  async function rescanFolder(f) {
+    const all = B.native.listFolder(f.uri);
+    if (!all) { toast(`Нет доступа к папке «${f.name}». Подключите её заново.`, 'err'); return; }
+    const files = all.filter(SUPPORTED), have = linkedUris(), seen = new Set();
+    let changedN = 0;
+    for (const x of files) {
+      const d = have.get(x.uri); if (!d) continue; seen.add(x.uri);
+      if ((x.size && d.src.size && x.size !== d.src.size) || (x.modified && d.src.modified && x.modified !== d.src.modified)) { try { await B.refreshLinked(d, x); changedN++; } catch (e) {} }
+      else if (d.missing) { delete d.missing; await B.update(d); }
+    }
+    let gone = 0;
+    for (const d of docs.values()) if (d.src && d.src.folder === f.uri && !seen.has(d.src.uri) && !files.some(x => x.uri === d.src.uri)) { if (!d.missing) { d.missing = true; await B.update(d); } gone++; }
+    const fresh = files.filter(x => !have.has(x.uri));
+    if (fresh.length) await addFilesTo(fresh, '', '');
+    toast(`Папка «${f.name}»: новых ${fresh.length}, перечитано ${changedN}${gone ? `, не найдено ${gone}` : ''}.`, 'ok');
+  }
+  // раздел по вложенной папке: «Давление/Метран-150» → раздел «Давление», если такой есть
+  function sectionFromPath(doc) {
+    const top = doc.src && doc.src.path ? doc.src.path.split('/')[0].trim().toLowerCase() : '';
+    return top ? sections.find(x => x.toLowerCase() === top) || '' : '';
+  }
   async function addFilesTo(list, sec, dev) {
     const devName = dev ? (devices().get(devKey(dev)) || { name: dev }).name : '';
     if (!sec && devName) sec = sectionOfDevice(devName);
     let auto = 0;
-    const added = await B.addFiles(list, { section: sec, device: devName }, doc => { if (!doc.section) { const g = guessSection(doc); if (g) { doc.section = g; doc.sectionAuto = true; auto++; } } });
+    const added = await B.addFiles(list, { section: sec, device: devName }, doc => { if (!doc.section) { const g = sectionFromPath(doc) || guessSection(doc); if (g) { doc.section = g; doc.sectionAuto = true; auto++; } } });
     syncSections(); renderHome();
     if (added.length > 1 || auto) {
       const noSec = added.filter(d => !d.section).length;
@@ -727,8 +779,13 @@
     const box = $('#vBox'), cv = $('#vCanvas'), dpr = window.devicePixelRatio || 1;
     try {
       const ok = await renderInto(cv, d, view.page, (box.clientWidth || 360) * dpr, 9e6);
-      if (ok === false && !(await B.fileOf(d.id))) { box.hidden = true; $('#vNote').textContent = 'Страницу показать не получилось — файла нет на устройстве. Выше текст найденного фрагмента.'; return; }
-      box.hidden = false;
+      if (ok === false && !(await B.fileOf(d.id))) {
+        box.hidden = true;
+        $('#vNote').textContent = d.src ? `Файл «${d.src.name}» не найден на месте — его переместили, переименовали или удалили. Выше текст найденного фрагмента.` : 'Страницу показать не получилось — файла нет на устройстве. Выше текст найденного фрагмента.';
+        $('#vRelink').hidden = !(d.src && B.native);
+        return;
+      }
+      box.hidden = false; $('#vRelink').hidden = true;
     } catch (e) { if (!e || e.name !== 'RenderingCancelledException') { $('#vNote').textContent = 'Страницу показать не получилось — выше текст найденного фрагмента.'; console.warn(e); } }
   }
   $('#vPrev').addEventListener('click', () => { if (view && view.page > 1) { view.page--; drawPage(); } });
@@ -740,6 +797,7 @@
     if (view) drawPage();
   });
   $('#vBox').addEventListener('click', openFull);
+  $('#vRelink').addEventListener('click', () => { if (view) relinkDoc(view.d); });
 
   /* ---------- страница на весь экран: щипок, два касания, перетаскивание, свайп ---------- */
   const fz = { s: 1, tx: 0, ty: 0, bw: 0, bh: 0, W: 0, H: 0 };
@@ -840,7 +898,7 @@
   /* ---------- настройки ---------- */
   function openSettings() {
     push('setScreen'); $('#setScreen').scrollTop = 0;
-    renderSetSections();
+    renderSetSections(); renderSetFolders();
     document.querySelectorAll('#engSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.eng === B.engine)));
     $('#setOcr').hidden = !B.hasOcr;
     $('#synText').value = B.synonyms;
@@ -852,6 +910,30 @@
     const cnt = new Map(); for (const d of docs.values()) if (d.section) cnt.set(d.section, (cnt.get(d.section) || 0) + 1);
     $('#setSections').innerHTML = sections.map(s => `<button type="button" data-s="${esc(s)}">${esc(s)}<span>${cnt.get(s) || 0}</span></button>`).join('');
   }
+  function renderSetFolders() {
+    const box = $('#setFolders'); if (!box) return;
+    box.hidden = !B.native; if (!B.native || !isOpen('setScreen')) return;
+    const fs = B.native.folders(), cnt = new Map(); for (const d of docs.values()) if (d.src && d.src.folder) cnt.set(d.src.folder, (cnt.get(d.src.folder) || 0) + 1);
+    $('#setFolderList').innerHTML = fs.length ? fs.map(f => `<button type="button" data-f="${esc(f.uri)}">${esc(f.name)}<span>${cnt.get(f.uri) || 0}</span></button>`).join('') : '<p class="hint">Папок пока нет.</p>';
+  }
+  function folderSheet(uri) {
+    const f = B.native.folders().find(x => x.uri === uri); if (!f) return;
+    const mine = [...docs.values()].filter(d => d.src && d.src.folder === uri);
+    openSheet(`<h3>Папка «${esc(f.name)}»</h3><p class="sub">${mine.length} ${plural(mine.length, 'материал', 'материала', 'материалов')} · файлы на телефоне</p><div class="acts">
+      ${act('scan', IC.ocr, 'Обновить', 'новые файлы — в справочник, изменённые — перечитать')}
+      ${act('off', IC.del, 'Отключить папку', 'её материалы уйдут из справочника, файлы на телефоне останутся', 'danger')}</div>`, sh => {
+      sh.querySelector('.acts').addEventListener('click', async e => {
+        const b = e.target.closest('[data-a]'); if (!b) return;
+        if (b.dataset.a === 'scan') { back(); toast(`Обновляю «${f.name}»…`, ''); await rescanFolder(f); renderSetFolders(); }
+        else if (b.dataset.a === 'off') {
+          if (!b.classList.contains('arm')) { b.classList.add('arm'); b.querySelector('.t').firstChild.textContent = 'Точно отключить?'; return; }
+          back(); for (const d of mine) await B.remove(d.id); B.native.forgetFolder(uri); renderSetFolders(); toast(`Папка «${f.name}» отключена.`, 'ok');
+        }
+      });
+    });
+  }
+  $('#setFolderList').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (b) folderSheet(b.dataset.f); });
+  $('#setAddFolder').addEventListener('click', () => pickFolder());
   $('#setSections').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (b) sectionSheet(b.dataset.s); });
   $('#setAddSection').addEventListener('click', () => newSectionSheet());
   $('#engSeg').addEventListener('click', e => { const b = e.target.closest('[data-eng]'); if (!b) return; B.setEngine(b.dataset.eng); document.querySelectorAll('#engSeg button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); });
@@ -877,6 +959,7 @@
     syncSections(); renderHome();
     if (r.synAdded) toast(`В ваш словарь синонимов добавлены новые строки из стандартного: ${r.synAdded}.`, 'ok');
     if (!B.hasPdf) toast('Модуль чтения PDF не загрузился. Откройте приложение один раз при интернете — дальше работает без сети.', 'warn');
-    if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+    // в APK всё уже внутри приложения — service worker не нужен
+    if ('serviceWorker' in navigator && location.protocol !== 'file:' && !B.native) navigator.serviceWorker.register('sw.js').catch(() => {});
   })();
 })();

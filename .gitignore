@@ -5,3 +5,8 @@ node_modules/
 vygruzka*.json
 biblioteka*.json
 tests/vygruzki/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/
+android/local.properties
