@@ -30,7 +30,10 @@
     edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
     del: '<svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>',
     ocr: '<svg viewBox="0 0 24 24"><path d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4M8 10h8M8 14h5"/></svg>',
-    open: '<svg viewBox="0 0 24 24"><path d="M4 12s3-6 8-6 8 6 8 6-3 6-8 6-8-6-8-6z"/><circle cx="12" cy="12" r="2.5"/></svg>'
+    open: '<svg viewBox="0 0 24 24"><path d="M4 12s3-6 8-6 8 6 8 6-3 6-8 6-8-6-8-6z"/><circle cx="12" cy="12" r="2.5"/></svg>',
+    img: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 16-5-5-8 8"/></svg>',
+    wrench: '<svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.1L3.5 17.2a1.8 1.8 0 0 0 2.6 2.6l5.8-5.8a4 4 0 0 0 5.1-5.4l-2.4 2.4-2.3-.5-.5-2.3z"/></svg>',
+    folder: '<svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v10H3z"/><path d="M12 12v4M10 14h4"/></svg>'
   };
 
   /* ---------- разделы: один уровень ---------- */
@@ -57,28 +60,40 @@
   /* ---------- виды материалов ---------- */
   const KINDS = [['all', 'Все'], ['doc', 'Документы'], ['photo', 'Фото'], ['note', 'Заметки'], ['fixed', 'Устранения'], ['open', 'Неисправности']];
   const kindOf = d => d.kind === 'image' ? 'photo' : d.kind === 'note' ? (d.note && d.note.type === 'fault' ? ((d.note.fix || '').trim() ? 'fixed' : 'open') : 'note') : 'doc';
-  // значок материала: формат файла текстом, у записей — рисунок (символы ✎ ✓ есть не во всех шрифтах телефона)
+  // значок материала: рисунок вида и формат файла подписью (символы ✎ ✓ есть не во всех шрифтах телефона — только SVG)
   const OK_SVG = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-  const badge = d => ({ photo: ['ФОТО', 'ph'], note: [null, 'nt', 'note'], fixed: [null, 'fx', 'ok'], open: [null, 'op', 'fault'] }[kindOf(d)] || [d.kind === 'pdf' ? 'PDF' : 'TXT', '']);
+  const fmtOf = d => d.kind === 'pdf' ? 'PDF' : d.kind === 'image' ? ((String(d.mime || '').split('/')[1] || 'фото').replace('jpeg', 'jpg').toUpperCase().slice(0, 4)) : d.kind === 'note' ? '' : 'TXT';
+  const badge = d => { const k = kindOf(d); return { photo: ['ph', IC.img], note: ['nt', IC.note], fixed: ['fx', IC.wrench], open: ['op', IC.wrench] }[k] || ['', IC.doc]; };
+  const badgeHtml = d => { const [cls, ic] = badge(d), f = fmtOf(d); return `<span class="badge ${cls}">${ic}${f ? `<small>${esc(f)}</small>` : ''}</span>`; };
   const day = t => t ? new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
-  function ocrState(d) {
-    if (!d.ocrPlan || !d.ocrPlan.length) return '';
-    const all = d.ocrPlan.length, done = d.ocrPlan.filter(j => j.done && !j.error).length, err = d.ocrPlan.filter(j => j.error).length;
-    if (done === all) return d.kind === 'image' ? 'текст распознан' : `распознано стр.: ${done}`;
-    return `<span class="wait">${B.inQueue(d.id) ? 'распознаётся' : 'ждёт распознавания'}: ${done} из ${all}${err ? `, ошибок ${err}` : ''}</span>`;
+  // как ищется файл: по тексту, после распознавания или только по названию — [класс метки, текст]
+  function findState(d) {
+    const plan = d.ocrPlan || [], all = plan.length, done = plan.filter(j => j.done && !j.error).length, err = plan.filter(j => j.error).length;
+    if (all && done < all) return ['warn', `${B.inQueue(d.id) ? 'распознаётся' : 'ждёт распознавания'} · ${done} из ${all}${err ? `, ошибок ${err}` : ''}`];
+    if (d.kind === 'image') return done ? ['ok', 'текст распознан · ищется'] : ['acc', 'фото · по названию'];
+    const hasText = (d.pages || []).some(t => t && t.trim().length > 20) || (d.ocr || []).some(t => t && t.trim().length > 20);
+    return hasText ? ['ok', all ? 'распознано · ищется' : 'ищется по тексту'] : ['warn', 'только по названию'];
   }
+  // строка под названием: прибор, страницы или дата, раздел
   function metaOf(d, ctx = {}) {
     const k = kindOf(d), parts = [];
-    if (k === 'doc') parts.push(d.kind === 'pdf' ? `PDF · ${d.pages.length} стр.` : 'Текст');
-    if (d.src && !d.missing) parts.push('на телефоне');
-    else if (k === 'photo') parts.push('Фото');
-    else if (k === 'note') parts.push('Заметка · ' + day(d.changed || d.added));
-    else parts.push((k === 'fixed' ? 'Устранена' : 'Не решена') + ' · ' + day(d.changed || d.added));
-    if (ctx.dev && d.device) parts.push(d.device);
-    if (ctx.sec) parts.push(d.section || 'без раздела');
-    const out = parts.map(esc), o = ocrState(d); if (o) out.push(o);       // ocrState — уже разметка
-    if (d.missing) out.push('<span class="wait">файл не найден на месте</span>');
-    return out.join(' · ');
+    if (ctx.dev && d.device) parts.push(esc(d.device));
+    if (k === 'doc') parts.push(d.kind === 'pdf' ? `${d.pages.length} стр.` : 'текст');
+    else if (k === 'photo') parts.push('фото');
+    else parts.push(day(d.changed || d.added));
+    if (ctx.sec && d.section) parts.push(esc(d.section));
+    return parts.join(' · ');
+  }
+  // метки под строкой: вид записи или как ищется файл, файл на телефоне, без раздела
+  function pillsOf(d, ctx = {}) {
+    const k = kindOf(d), P = (cls, t) => `<span class="pill ${cls}">${esc(t)}</span>`, out = [];
+    if (k === 'note') out.push(P('', 'заметка'));
+    else if (k === 'fixed') out.push(P('ok', 'устранено'));
+    else if (k === 'open') out.push(P('warn', 'не решена'));
+    else out.push(P(...findState(d)));
+    if (d.src) out.push(d.missing ? P('err', 'файл не найден на месте') : P('acc', 'на телефоне'));
+    if (ctx.sec && !d.section) out.push(P('warn', 'без раздела'));
+    return `<span class="pills">${out.join('')}</span>`;
   }
   const devKey = s => String(s || '').trim().toLowerCase().replace(/ё/g, 'е');
   function devices() { const m = new Map(); for (const d of docs.values()) if (d.device) { const k = devKey(d.device); if (!m.has(k)) m.set(k, { name: d.device.trim(), docs: [] }); m.get(k).docs.push(d); } return m; }
@@ -129,6 +144,13 @@
     const sh = $('#sheet'); sh.innerHTML = '<div class="sh-in">' + html + '</div>'; $('#sheetBg').hidden = false;
     const inner = sh.firstChild;
     if (top() !== 'sheet') push('sheet');                     // уже открыта — меняется только содержимое
+    const h = inner.firstElementChild;
+    if (h && h.tagName === 'H3') {
+      const head = document.createElement('div'); head.className = 'sh-head'; h.replaceWith(head); head.append(h);
+      head.insertAdjacentHTML('beforeend', `<button type="button" class="ico sh-x" aria-label="Закрыть">${IC.x}</button>`);
+      head.lastChild.addEventListener('click', back);
+    }
+    inner.querySelectorAll('.foot .primary').forEach(b => { if (!b.querySelector('svg')) b.insertAdjacentHTML('beforeend', OK_SVG); });
     if (bind) bind(inner); sh.scrollTop = 0;
   }
   $('#sheetBg').addEventListener('click', back);
@@ -148,7 +170,7 @@
   const realSection = s => (s && s !== NONE ? s : '');
   function renderTabs(all) {
     const cnt = new Map(); let none = 0; for (const d of all) { if (d.section) cnt.set(d.section, (cnt.get(d.section) || 0) + 1); else none++; }
-    const tab = (v, label, n) => `<button type="button" class="tab${n ? '' : ' empty'}" data-s="${esc(v)}" aria-pressed="${ui.section === v}">${esc(label)}${n ? `<span class="n">${n}</span>` : ''}</button>`;
+    const tab = (v, label, n) => `<button type="button" class="tab${n ? '' : ' empty'}${v === NONE ? ' none' : ''}" data-s="${esc(v)}" aria-pressed="${ui.section === v}">${esc(label)}${n ? `<span class="n">${n}</span>` : ''}</button>`;
     $('#sections').innerHTML = tab('', 'Все', all.length) + sections.map(s => tab(s, s, cnt.get(s) || 0)).join('') + (none ? tab(NONE, 'Без раздела', none) : '');
     const kc = new Map(); for (const d of all) if (inSection(d, ui.section)) kc.set(kindOf(d), (kc.get(kindOf(d)) || 0) + 1);
     $('#kinds').innerHTML = KINDS.filter(([k]) => k === 'all' || kc.get(k) || ui.kind === k).map(([k, l]) => `<button type="button" class="tab" data-k="${k}" aria-pressed="${ui.kind === k}">${l}${k !== 'all' ? `<span class="n">${kc.get(k) || 0}</span>` : ''}</button>`).join('');
@@ -162,17 +184,16 @@
       const c = new Map(); for (const d of v.docs) c.set(kindOf(d), (c.get(kindOf(d)) || 0) + 1);
       const parts = [['doc', 'док.'], ['photo', 'фото'], ['note', 'зам.'], ['fixed', 'устр.'], ['open', 'неиспр.']].filter(([k]) => c.get(k)).map(([k, l]) => `${c.get(k)} ${l}`);
       const letters = v.name.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2).toUpperCase();
-      return `<button type="button" class="item" data-dev="${esc(v.name)}"><span class="badge dev">${esc(letters)}</span><span class="tx"><b>${esc(v.name)}</b><span>Прибор · ${parts.join(' · ')}</span></span>${IC.chev}</button>`;
+      return `<button type="button" class="item" data-dev="${esc(v.name)}"><span class="badge dev">${esc(letters)}</span><span class="tx"><b>${esc(v.name)}</b><span class="m">Прибор · ${parts.join(' · ')}</span></span>${IC.chev}</button>`;
     });
     return dv.join('') + single.sort((a, b) => ru(a.name, b.name)).map(d => itemHtml(d, ctx)).join('');
   }
   function itemHtml(d, ctx = {}) {
-    const [b, cls, ic] = badge(d);
-    return `<div class="item" role="button" tabindex="0" data-id="${esc(d.id)}"><span class="badge ${cls}">${ic ? (ic === 'ok' ? OK_SVG : IC[ic]) : esc(b)}</span><span class="tx"><b>${esc(d.name)}</b><span>${metaOf(d, ctx)}</span></span><button type="button" class="more" data-more="${esc(d.id)}" aria-label="Действия">${IC.more}</button></div>`;
+    return `<div class="item" role="button" tabindex="0" data-id="${esc(d.id)}">${badgeHtml(d)}<span class="tx"><b>${esc(d.name)}</b><span class="m">${metaOf(d, ctx)}</span>${pillsOf(d, ctx)}</span><button type="button" class="more" data-more="${esc(d.id)}" aria-label="Действия: ${esc(d.name)}">${IC.more}</button></div>`;
   }
   function renderHome() {
     const all = [...docs.values()], devs = devices();
-    $('#stat').textContent = all.length ? `${all.length} ${plural(all.length, 'материал', 'материала', 'материалов')}${devs.size ? ` · ${devs.size} ${plural(devs.size, 'прибор', 'прибора', 'приборов')}` : ''}` : 'библиотека пуста';
+    $('#stat').textContent = 'Без сети · ' + (all.length ? `${all.length} ${plural(all.length, 'материал', 'материала', 'материалов')}${devs.size ? ` · ${devs.size} ${plural(devs.size, 'прибор', 'прибора', 'приборов')}` : ''}` : 'библиотека пуста');
     renderTabs(all);
     $('#devNames').innerHTML = [...devs.values()].sort((a, b) => ru(a.name, b.name)).map(v => `<option value="${esc(v.name)}">`).join('');
     const box = $('#homeList');
@@ -186,11 +207,12 @@
       box.innerHTML = `<div class="empty"><b>${ui.kind === 'all' ? `Пока пусто ${esc(where)}` : `${esc(KINDS.find(k => k[0] === ui.kind)[1])} ${esc(where)}: нет`}</b>${ui.section && ui.section !== NONE ? 'Добавьте документы, фото или запись — они лягут в этот раздел.' : ''}<div class="row"><button class="primary" type="button" data-add>+ Добавить</button></div></div>`;
       return;
     }
+    const head = `<div class="group-h"><span>${esc([ui.section === '' ? 'Все материалы' : ui.section === NONE ? 'Без раздела' : ui.section, ui.kind === 'all' ? '' : KINDS.find(k => k[0] === ui.kind)[1]].filter(Boolean).join(' · '))}</span><span class="mono">${list.length}</span></div>`;
     if (ui.kind !== 'all') {
-      box.innerHTML = `<div class="list">${list.sort((a, b) => (b.changed || b.added) - (a.changed || a.added)).map(d => itemHtml(d, { dev: true, sec: ui.section === '' })).join('')}</div>`;
+      box.innerHTML = `${head}<div class="list">${list.sort((a, b) => (b.changed || b.added) - (a.changed || a.added)).map(d => itemHtml(d, { dev: true, sec: ui.section === '' })).join('')}</div>`;
       return;
     }
-    if (ui.section !== '') { box.innerHTML = `<div class="list">${entriesHtml(list)}</div>`; return; }
+    if (ui.section !== '') { box.innerHTML = `${head}<div class="list">${entriesHtml(list)}</div>`; return; }
     // «Все»: по разделам
     let html = '';
     for (const s of [...sections, NONE]) {
@@ -220,6 +242,17 @@
   $('#openSearch').addEventListener('click', () => openSearch(null));
   $('#openSettings').addEventListener('click', openSettings);
   $('#fab').addEventListener('click', () => addMenu());
+  // A− и A+: масштаб всего экрана — текста, вкладок, кнопок, шторок (90–130 %); страница на весь экран не масштабируется
+  const FZ = [0.9, 1, 1.1, 1.2, 1.3];
+  let fzi = FZ.indexOf(store.get('toir-masshtab', 1)); if (fzi < 0) fzi = 1;
+  function applyZoom(say) {
+    document.documentElement.style.setProperty('--fz', FZ[fzi]); store.set('toir-masshtab', FZ[fzi]);
+    $('#zoomOut').disabled = fzi === 0; $('#zoomIn').disabled = fzi === FZ.length - 1;
+    if (say) toast(`Масштаб ${Math.round(FZ[fzi] * 100)} %`);
+  }
+  $('#zoomOut').addEventListener('click', () => { if (fzi > 0) { fzi--; applyZoom(true); } });
+  $('#zoomIn').addEventListener('click', () => { if (fzi < FZ.length - 1) { fzi++; applyZoom(true); } });
+  applyZoom(false);
 
   /* ---------- прибор ---------- */
   let curDev = null;
@@ -250,12 +283,12 @@
   function materialSheet(id) {
     const d = docs.get(id); if (!d) return;
     const note = d.kind === 'note', pend = B.hasOcr && B.ocrPending(d) && !B.inQueue(d.id);
-    openSheet(`<h3>${esc(d.name)}</h3><p class="sub">${metaOf(d, { dev: true, sec: true })}</p><div class="acts">
-      ${act('open', IC.open, 'Открыть')}${note ? act('edit', IC.edit, 'Изменить') : act('find', IC.q, 'Искать в нём')}
-      ${act('move', IC.move, 'Раздел и прибор', [d.section || 'без раздела', d.device || 'без прибора'].join(' · '))}
-      ${note ? '' : act('ren', IC.edit, 'Переименовать')}${pend ? act('ocr', IC.ocr, 'Распознать', 'сканы и картинки, в фоне') : ''}
-      ${d.src && B.native ? act('relink', IC.doc, 'Указать файл заново', d.missing ? 'файл переместили или переименовали' : d.src.path ? d.src.path + '/' + d.src.name : d.src.name) : ''}
-      ${act('del', IC.del, d.src ? 'Убрать из справочника' : 'Удалить', d.src ? 'файл на телефоне останется' : '', 'danger')}</div>`, sh => {
+    openSheet(`<h3>${esc(d.name)}</h3><p class="sub">${metaOf(d, { dev: true, sec: true })}${pillsOf(d, { sec: true })}</p><div class="acts grid">
+      ${act('open', IC.open, 'Открыть', '', 'primary')}${note ? act('edit', IC.edit, 'Изменить') : act('find', IC.q, 'Искать в нём')}
+      ${act('move', IC.move, 'Раздел и прибор', [d.section || 'без раздела', d.device || 'без прибора'].join(' · '), 'wide')}
+      ${note ? '' : act('ren', IC.edit, 'Переименовать', '', 'wide')}${pend ? act('ocr', IC.ocr, 'Распознать', 'сканы и картинки, в фоне', 'wide') : ''}
+      ${d.src && B.native ? act('relink', IC.doc, 'Указать файл заново', d.missing ? 'файл переместили или переименовали' : d.src.path ? d.src.path + '/' + d.src.name : d.src.name, 'wide') : ''}
+      ${act('del', IC.del, d.src ? 'Убрать из справочника' : 'Удалить', d.src ? 'файл на телефоне останется' : '', 'danger wide')}</div>`, sh => {
       sh.querySelector('.acts').addEventListener('click', e => {
         const b = e.target.closest('[data-a]'); if (!b) return;
         const a = b.dataset.a;
@@ -354,9 +387,12 @@
     preset = p || { section: realSection(ui.section), device: '' };
     const where = [preset.section, preset.device].filter(Boolean).join(' · ');
     const N = B.native;
-    openSheet(`<h3>Добавить${where ? ` — ${esc(where)}` : ''}</h3><p class="sub">${N ? 'Файлы не копируются: справочник запоминает, где они лежат, и хранит только текст для поиска.' : 'Файлы читаются и распознаются на этом телефоне.'}</p><div class="acts">
-      ${N ? act('nfiles', IC.doc, 'Файлы с телефона', 'PDF, TXT, фото и сканы — можно пачкой, остаются на месте') + act('folder', IC.move, 'Папка с документами', 'вся папка; новые файлы — «Обновить» в настройках') : act('files', IC.doc, 'Файлы', 'PDF, TXT, фото и сканы — можно пачкой')}${act('cam', IC.cam, 'Снять фото', 'шильдик, страница, схема')}
-      ${act('note', IC.note, 'Заметка', 'что делали, что помогло')}${act('fault', IC.fault, 'Неисправность', 'описание и устранение')}</div>`, sh => {
+    openSheet(`<h3>Добавить${where ? ` — ${esc(where)}` : ''}</h3><p class="sub">${N ? 'Файлы не копируются: справочник запоминает, где они лежат, и хранит только текст для поиска.' : 'Файлы читаются и распознаются на этом телефоне.'}</p><div class="acts tiles">
+      ${N ? act('nfiles', IC.doc, 'Файлы с телефона', 'PDF, TXT, фото — пачкой, остаются на месте') + act('folder', IC.folder, 'Папка', 'вся, без копий') : act('files', IC.doc, 'Файлы', 'можно сразу пачкой')}${act('cam', IC.cam, 'Камера', 'шильдик, схема, щит')}
+      ${act('note', IC.note, 'Заметка', 'запись с объекта')}${act('fault', IC.wrench, 'Неисправность', 'и как устранили')}</div>
+      <p class="cap" style="margin:14px 2px 6px">Что найдётся поиском</p><div class="findable">
+      <div><i></i><span>PDF с текстом, TXT, заметки<small>по содержимому — с разделом и страницей</small></span></div>
+      <div><i class="${B.hasOcr ? '' : 'w'}"></i><span>Сканы и фото<small>${B.hasOcr ? 'после распознавания на телефоне, до него — по названию' : 'по названию; распознавание не загрузилось'}</small></span></div></div>`, sh => {
       sh.querySelector('.acts').addEventListener('click', e => {
         const b = e.target.closest('[data-a]'); if (!b) return;
         const a = b.dataset.a;
@@ -431,12 +467,12 @@
     const n = d.note || { type: 'note', text: (d.pages || [''])[0] }, k = kindOf(d);
     $('#nName').textContent = d.name; $('#nMeta').textContent = [d.section || 'без раздела', d.device, day(d.changed || d.added)].filter(Boolean).join(' · ');
     const f = (h, t, cls) => (t && t.trim() ? `<div class="nfield${cls ? ' ' + cls : ''}"><h4>${esc(h)}</h4><div>${esc(t.trim())}</div></div>` : '');
-    let html = `<p><span class="tag ${k === 'fixed' ? 'fx' : k === 'open' ? 'op' : 'nt'}">${k === 'fixed' ? 'Устранена' : k === 'open' ? 'Не решена' : 'Заметка'}</span></p>`;
+    let html = `<div class="ntop">${pillsOf(d, { sec: true }).replace(/^<span class="pills">|<\/span>$/g, '')}${d.section ? `<span class="pill">${esc(d.section)}</span>` : ''}${d.device ? `<span class="pill acc">${esc(d.device)}</span>` : ''}</div>`;
     if (n.type === 'fault') {
       html += f('Описание', n.desc) + ((n.fix || '').trim() ? f('Устранение и причины', n.fix) : `<div class="nfield open"><h4>Устранение и причины</h4><div>Пока не найдено. Допишите, когда разберётесь, — неисправность перейдёт в «Устранения».</div></div>`);
       html += f('Инструменты и запчасти', n.tools) + f('Меры безопасности', n.safety) + f('Условия эксплуатации', n.cond);
     } else html += f(n.title ? n.title : 'Текст', n.text || (d.pages || [''])[0]);
-    html += `<div class="row" style="margin-top:14px"><button type="button" class="primary" id="nEdit">${k === 'open' ? 'Дописать устранение' : 'Изменить'}</button>${d.device ? `<button type="button" id="nDev">${esc(d.device)} ›</button>` : ''}</div>`;
+    html += `<div class="nacts"><button type="button" class="primary" id="nEdit">${IC.edit}${k === 'open' ? 'Дописать устранение' : 'Изменить'}</button>${d.device ? `<button type="button" id="nDev">${IC.dev}${esc(d.device)}</button>` : ''}</div>`;
     $('#nBody').innerHTML = html;
     $('#nEdit').onclick = () => openEditor(d, k === 'open' ? { focus: 'eFix' } : {});
     if ($('#nDev')) $('#nDev').onclick = () => openDevice(d.device);
@@ -454,8 +490,7 @@
     if (!d) { const dr = store.get(DRAFT, null); if (dr && F.some(k => (dr[k] || '').trim())) { F.forEach(k => { vals[k] = dr[k] || ''; }); if (dr.type) ed.type = init.type || dr.type; restored = true; } }
     F.forEach(k => { $('#' + k).value = vals[k]; });
     $('#eDev').value = ed.device;
-    $('#eHead').textContent = d ? 'Изменить запись' : 'Новая запись';
-    $('#eDraft').textContent = restored ? 'восстановлен черновик' : '';
+    ed.restored = restored;
     setType(ed.type);
     secChips($('#eSec'), () => ed.section, v => { ed.section = v; });
     push('editScreen', () => { ed = null; });
@@ -466,7 +501,19 @@
     if (ed) ed.type = t;
     document.querySelectorAll('#eType button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === t)));
     document.querySelectorAll('#eForm [data-for]').forEach(x => { x.hidden = x.dataset.for !== t; });
+    edLabels();
   }
+  // заголовок, строка черновика и подпись кнопки «Сохранить» — по виду записи и заполненному устранению
+  function edLabels() {
+    if (!ed) return;
+    const fault = ed.type === 'fault';
+    $('#eHead').textContent = ed.id ? (fault ? 'Неисправность' : 'Заметка') : fault ? 'Новая неисправность' : 'Новая заметка';
+    const dr = $('#eDraft');
+    dr.className = ed.id ? '' : 'ok';
+    dr.innerHTML = ed.id ? 'Изменения запишутся по кнопке внизу' : `${OK_SVG}${ed.restored ? 'Восстановлен черновик' : 'Черновик сохраняется на телефоне'}`;
+    $('#eSaveT').textContent = !fault ? 'Сохранить заметку' : $('#eFix').value.trim() ? 'Сохранить неисправность' : 'Сохранить как нерешённую';
+  }
+  $('#eFix').addEventListener('input', edLabels);
   $('#eType').addEventListener('click', e => {
     const b = e.target.closest('[data-t]'); if (!b || !ed || b.dataset.t === ed.type) return;
     // текст при переключении не теряется: описание ↔ текст заметки
