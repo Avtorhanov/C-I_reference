@@ -19,16 +19,18 @@ index.html, js/app.js, data/catalog.json, css/   каталог v1 (прежни
 proverka-fajlov.html  тестовая страница доступа к файлам
 tests/                наборы вопросов, библиотеки, check.js, vse.js, эталон itog/
 tools/artefakt.js     сборка одностраничного артефакта поиска
+tools/vygruzka.js     выгрузка библиотеки из poisk.html без телефона (Playwright), слияние выгрузок
 tools/ocr-stend/      стенд распознавания (Playwright)
 docs/                 документы проекта, карточки приборов
 ```
 Тяжёлые файлы (~38 МБ моделей в js/ocr и js/vendor) не открывать и не грепать: `grep -r --exclude-dir=tesseract --exclude-dir=ppocr --exclude-dir=vendor`.
 
 ## Проверка поиска
-- После любой правки движка или словаря: `node tests/vse.js` — итоги по 10 наборам и что стало лучше/хуже против `tests/itog/`. Код выхода 1, если что-то ухудшилось.
+- После любой правки движка или словаря: `node tests/vse.js` — итоги по наборам и что стало лучше/хуже против `tests/itog/`. Код выхода 1, если что-то ухудшилось. Наборы по реальным руководствам (газоанализаторы, «Библиотека ТОиР» и её контрольный) идут, если выгрузки лежат в `tests/vygruzki/` (в .gitignore), иначе пропускаются.
 - Правка принята → `node tests/vse.js --save` и закоммитить `tests/itog/` вместе с правкой.
-- Разобрать промахи набора: `node tests/check.js --lib <библиотека> --q <вопросы> -v`.
-- Газоанализаторы и FNIRSI — только по выгрузке библиотеки (руководств в репозитории нет): `node tests/check.js --lib vygruzka.json --q tests/voprosy-gazoanalizatory.json`.
+- Разобрать промахи набора: `node tests/check.js --lib <библиотека> --q <вопросы> -v`. Три уровня: раздел (строка «Итого»), страница, абзац; `--engine` — другой движок, `--syn` — свой словарь.
+- Выгрузка без телефона: `node tools/vygruzka.js --out файл.json <папка с PDF>` (`--bez-ocr`, `--slit a.json b.json [tests/fixtures/obekt.js]`, `--imya`). PDF и выгрузки — только вне репозитория.
+- Газоанализаторы, «Библиотека ТОиР» и FNIRSI — только по выгрузке библиотеки (руководств в репозитории нет): `node tests/check.js --lib vygruzka.json --q tests/voprosy-gazoanalizatory.json`. Отчёт — docs/proverka-poiska-biblioteka-toir.md.
 - Словарь не подгонять под контрольные наборы (`*-kontrol.json`). Стандартный словарь: старые строки не менять, только дописывать новые и повышать `SYNONYMS_VERSION`.
 
 ## Изменения приложения
