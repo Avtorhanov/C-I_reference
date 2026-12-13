@@ -71,6 +71,7 @@
     <div id="vPdf">
       <div class="pnav"><button id="vPrev" type="button" aria-label="Предыдущая страница">‹</button><span class="mono" id="vPg"></span><button id="vNext" type="button" aria-label="Следующая страница">›</button><button id="vOcr" type="button">Распознать</button></div>
       <div id="vNote" class="vnote"></div>
+      <button type="button" id="vRelink" class="primary" hidden>Указать файл</button>
       <button class="pagebox" id="vBox" type="button" aria-label="Открыть страницу на весь экран"><canvas id="vCanvas"></canvas><span class="expand"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>На весь экран</span></button>
     </div>
     <div id="vPlain" class="plain"></div>
@@ -116,6 +117,7 @@
     <div class="bar-t"><b>Настройки</b><span id="setStore"></span></div></div>
   <div class="wrap">
     <section class="panel"><h2>Разделы</h2><p class="hint">Один уровень: раздел — и сразу приборы и материалы в нём. Нажмите на раздел, чтобы переименовать или удалить.</p><div id="setSections" class="rows"></div><button type="button" id="setAddSection">+ Новый раздел</button></section>
+    <section class="panel" id="setFolders" hidden><h2>Папки на телефоне</h2><p class="hint">Файлы из этих папок не копируются: справочник хранит только текст для поиска и открывает файл с места. Нажмите на папку, чтобы обновить её или отключить.</p><div id="setFolderList" class="rows"></div><button type="button" id="setAddFolder">+ Подключить папку</button></section>
     <section class="panel" id="setOcr"><h2>Распознавание</h2>
       <div class="seg" role="group" aria-label="Движок распознавания" id="engSeg"><button type="button" data-eng="auto">Авто</button><button type="button" data-eng="tess">Tesseract</button><button type="button" data-eng="pp">PP-OCRv5</button></div>
       <p class="hint">Авто: сканы страниц читает Tesseract, фото и картинки на страницах — PP-OCRv5. Всё на телефоне, без сети.</p>

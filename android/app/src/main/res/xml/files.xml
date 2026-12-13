@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- снимки камерой: временная папка приложения, оттуда фото попадает в справочник -->
+<paths>
+    <cache-path name="camera" path="camera/" />
+</paths>

@@ -1,0 +1,49 @@
+plugins {
+    id 'com.android.application'
+}
+
+// номер сборки GitHub Actions — номер версии: Android ставит новую сборку поверх старой, данные остаются
+def run = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+
+android {
+    namespace 'ru.toir.spravochnik'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'ru.toir.spravochnik'
+        minSdk 24
+        targetSdk 34
+        versionCode run
+        versionName "0.1.${run}"
+    }
+
+    // Один постоянный ключ (android/toir.keystore): без него каждая сборка подписывалась бы новым ключом отладки,
+    // и обновление ставилось бы только через удаление — вместе с библиотекой справочника.
+    signingConfigs {
+        toir {
+            storeFile file('../toir.keystore')
+            storePassword 'toir-spravochnik'
+            keyAlias 'toir'
+            keyPassword 'toir-spravochnik'
+        }
+    }
+    buildTypes {
+        debug { signingConfig signingConfigs.toir }
+        release {
+            signingConfig signingConfigs.toir
+            minifyEnabled false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // модели распознавания не сжимаются: читаются быстрее, APK почти не растёт (они и так плохо жмутся)
+    androidResources {
+        noCompress 'onnx', 'traineddata', 'wasm'
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'      // FileProvider — снимок камерой
+}

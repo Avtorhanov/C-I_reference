@@ -3,7 +3,9 @@
    распознавание сканов и картинок в фоне (js/ocr/ocr.js), словарь синонимов, выгрузка текста для tests/check.js.
    О ходе работы сообщает событиями: on('status', (текст, вид)), on('ocr', (текст | null, доля)), on('change').
    Служебные поля материала (модель данных не меняют): section — раздел, device — прибор (название),
-   note — заметка или неисправность ({ type: 'note' | 'fault', ... }).
+   note — заметка или неисправность ({ type: 'note' | 'fault', ... }), src — файл на телефоне без копии (APK):
+   { uri, name, size, modified, folder, path }; у такого материала в хранилище только текст, сам файл читается с места.
+   В APK (android/) есть window.ToirAndroid — выбор файлов и папок телефона, список файлов папки; файл отдаётся по /saf?u=…
    Чтение PDF и очередь распознавания перенесены из poisk.html без изменений логики.
    Файл: js/biblioteka.js. Нужны js/search/engine.js и pdf.js (window.pdfjsLib); js/ocr/ocr.js — по желанию. */
 (function () {
@@ -14,6 +16,18 @@
   const PDF = () => { const L = window.pdfjsLib; if (L && L.GlobalWorkerOptions && !L.GlobalWorkerOptions.workerSrc) L.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; return L; };
   const OCR = () => window.PageOCR;
   let db = null;
+
+  /* APK: мост к Android (android/…/MainActivity.java). Ответы на выбор файлов и папок приходят в ToirNative._done */
+  const NATIVE = window.ToirAndroid || null;
+  const nativeWait = new Map(); let nativeN = 0;
+  window.ToirNative = { _done(id, res) { const f = nativeWait.get(id); if (f) { nativeWait.delete(id); f(res); } } };
+  const nativeAsk = (method, ...args) => new Promise(res => { const id = 'n' + (++nativeN); nativeWait.set(id, res); try { NATIVE[method](id, ...args); } catch (e) { nativeWait.delete(id); res(null); } });
+  const nativeJson = (method, ...args) => { try { return JSON.parse(NATIVE[method](...args)); } catch (e) { return null; } };
+  const safUrl = uri => '/saf?u=' + encodeURIComponent(uri);
+  // файлы с телефона в памяти держатся недолго: последние три открытых
+  const linkedOrder = [];
+  function keepLinked(id, buf) { files.set(id, buf); const i = linkedOrder.indexOf(id); if (i >= 0) linkedOrder.splice(i, 1); linkedOrder.push(id); while (linkedOrder.length > 3) files.delete(linkedOrder.shift()); }
+  async function readLinked(uri) { const r = await fetch(safUrl(uri)); if (!r.ok) throw new Error('файла нет на месте'); return r.arrayBuffer(); }
 
   /* события */
   const subs = {};
@@ -30,7 +44,17 @@
   function idbOpen() { return new Promise((res, rej) => { try { const r = indexedDB.open('toir-poisk', 1); r.onupgradeneeded = () => { r.result.createObjectStore('docs', { keyPath: 'id' }); r.result.createObjectStore('files'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }); }
   function idb(store, mode, fn) { return new Promise((res, rej) => { const t = db.transaction(store, mode), q = fn(t.objectStore(store)); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); }
   async function save(doc, buf) { if (!db) return false; try { await idb('docs', 'readwrite', s => s.put(doc)); if (buf) await idb('files', 'readwrite', s => s.put(buf, doc.id)); return true; } catch (e) { return false; } }
-  async function fileOf(id) { if (files.has(id)) return files.get(id); if (!db) return null; try { const b = await idb('files', 'readonly', s => s.get(id)); if (b) files.set(id, b); return b || null; } catch (e) { return null; } }
+  async function fileOf(id) {
+    if (files.has(id)) return files.get(id);
+    const d = docs.get(id);
+    if (d && d.src) {                                   // файл на телефоне — читается с места
+      if (!NATIVE) return null;
+      try { const b = await readLinked(d.src.uri); keepLinked(id, b); if (d.missing) { delete d.missing; changed(); } return b; }
+      catch (e) { if (!d.missing) { d.missing = true; changed(); } return null; }
+    }
+    if (!db) return null;
+    try { const b = await idb('files', 'readonly', s => s.get(id)); if (b) files.set(id, b); return b || null; } catch (e) { return null; }
+  }
   function pdfOf(id, buf) { let pp = pdfCache.get(id); if (!pp) { pp = PDF().getDocument({ data: new Uint8Array(buf.slice(0)) }).promise; pdfCache.set(id, pp); } return pp; }
 
   /* чтение PDF: текст по страницам; строки крупнее основного шрифта помечаются «## » — по ним документ режется на разделы.
@@ -97,33 +121,44 @@
     return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
   }
 
-  /* добавление файлов: meta — { section, device }; onDoc(doc) вызывается для каждого добавленного материала */
+  /* добавление файлов: meta — { section, device }; onDoc(doc) вызывается для каждого добавленного материала.
+     В списке — File (копия в хранилище) или файл телефона { uri, name, size, mime, modified } (APK: только текст, без копии) */
+  const kindOfFile = f => { const t = f.type || f.mime || '', isPdf = /\.pdf$/i.test(f.name) || t === 'application/pdf'; return { isPdf, img: !isPdf && isImage({ name: f.name, type: t }) }; };
+  async function readFile(f, isPdf, img) {
+    // текст материала: страницы PDF, план распознавания; buf — содержимое файла (у файла телефона — только на время чтения)
+    let pages, buf = null, plan = [], lineY = null;
+    if (f.uri) buf = await readLinked(f.uri);
+    if (isPdf) {
+      if (!PDF()) throw new Error('модуль чтения PDF не загрузился. Откройте приложение один раз при интернете');
+      status(`Читаю «${f.name}»…`); if (!buf) buf = await f.arrayBuffer(); ({ pages, plan, lineY } = await pdfText(buf, f.name));
+    } else if (img) { if (!buf) buf = await f.arrayBuffer(); pages = ['']; plan = [{ p: 0, kind: 'photo' }]; }
+    else pages = [buf ? new TextDecoder('utf-8').decode(buf) : await f.text()];
+    return { pages, buf, plan, lineY };
+  }
+  const srcOf = f => ({ uri: f.uri, name: f.name, size: f.size || 0, modified: f.modified || 0, ...(f.folder ? { folder: f.folder } : {}), ...(f.path ? { path: f.path } : {}) });
   async function addFiles(list, meta = {}, onDoc) {
     let queued = 0; const added = [];
     for (const f of list) {
-      const isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf', img = !isPdf && isImage(f);
+      const { isPdf, img } = kindOfFile(f);
       try {
-        let pages, buf = null, plan = [], lineY = null;
-        if (isPdf) {
-          if (!PDF()) throw new Error('модуль чтения PDF не загрузился. Откройте приложение один раз при интернете');
-          status(`Читаю «${f.name}»…`); buf = await f.arrayBuffer(); ({ pages, plan, lineY } = await pdfText(buf, f.name));
-        } else if (img) { buf = await f.arrayBuffer(); pages = ['']; plan = [{ p: 0, kind: 'photo' }]; }
-        else pages = [await f.text()];
+        const { pages, buf, plan, lineY } = await readFile(f, isPdf, img);
         const name = f.name === 'image.jpg' || /^camera/i.test(f.name) ? 'Фото ' + new Date().toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : f.name.replace(/\.[^.]+$/, '');
         const doc = { id: uid(), name, kind: isPdf ? 'pdf' : img ? 'image' : 'text', pages, added: Date.now(), size: f.size };
         if (meta.section) doc.section = meta.section;
         if (meta.device) doc.device = meta.device;
-        if (img) doc.mime = f.type || 'image/jpeg';
+        if (img) doc.mime = f.type || f.mime || 'image/jpeg';
+        if (f.uri) doc.src = srcOf(f);
         if (lineY) doc.lineY = lineY;
         if (plan.length) { doc.ocr = pages.map(() => ''); doc.ocrLines = pages.map(() => null); doc.ocrPlan = plan; }
         if (onDoc) { try { onDoc(doc); } catch (e) { console.error(e); } }
-        docs.set(doc.id, doc); E.addDoc(doc); if (buf) files.set(doc.id, buf);
-        const kept = await save(doc, buf);
+        docs.set(doc.id, doc); E.addDoc(doc);
+        if (buf) { if (doc.src) keepLinked(doc.id, buf); else files.set(doc.id, buf); }
+        const kept = await save(doc, doc.src ? null : buf);
         added.push(doc);
         if (plan.length && OCR()) { for (const j of plan) enqueue(doc.id, j.p, j.kind); queued += plan.length; }
         const scans = plan.filter(j => j.kind === 'scan').length, figs = plan.length - scans;
         const what = img ? (OCR() ? 'фото — распознаю текст' : 'фото') : isPdf ? `${pages.length} стр.${scans ? `, сканов ${scans}` : ''}${figs ? `, страниц с картинками ${figs}` : ''}` : '';
-        status(`«${doc.name}» добавлен${what ? ': ' + what : ''}.${plan.length && !OCR() ? ' Распознавания здесь нет — фото и сканы ищутся по названию.' : ''}${kept ? '' : ' Сохранить на устройстве не удалось — после закрытия добавьте заново.'}`, kept ? 'ok' : 'warn');
+        status(`«${doc.name}» ${doc.src ? 'подключён — файл остаётся на телефоне' : 'добавлен'}${what ? ': ' + what : ''}.${plan.length && !OCR() ? ' Распознавания здесь нет — фото и сканы ищутся по названию.' : ''}${kept ? '' : ' Сохранить на устройстве не удалось — после закрытия добавьте заново.'}`, kept ? 'ok' : 'warn');
         changed();
       } catch (e) { status(`Не удалось прочитать «${f.name}»: ${e.message || e}`, 'err'); }
     }
@@ -168,8 +203,43 @@
   // возврат удалённого (кнопка «Вернуть»): файл держится в памяти, пока не закрыто приложение
   async function restore(doc, buf) {
     docs.set(doc.id, doc); E.addDoc(doc); if (buf) files.set(doc.id, buf);
-    await save(doc, buf); changed();
+    await save(doc, doc.src ? null : buf); changed();
   }
+
+  /* файлы и папки телефона (APK) */
+  // файл перечитан (новая редакция на месте): текст, разделы и распознавание — заново, раздел, прибор и записи остаются
+  async function refreshLinked(doc, f) {
+    const { isPdf, img } = kindOfFile({ name: f.name || doc.src.name, mime: f.mime });
+    const src = srcOf({ ...doc.src, ...f });
+    const { pages, buf, plan, lineY } = await readFile({ ...src, mime: f.mime }, isPdf, img);
+    Object.assign(doc, { pages, src, changed: Date.now() }); delete doc.missing;
+    delete doc.ocr; delete doc.ocrLines; delete doc.ocrPlan; delete doc.ocrAt; delete doc.lineY;
+    if (lineY) doc.lineY = lineY;
+    if (plan.length) { doc.ocr = pages.map(() => ''); doc.ocrLines = pages.map(() => null); doc.ocrPlan = plan; }
+    pdfCache.delete(doc.id); keepLinked(doc.id, buf);
+    E.addDoc(doc); await save(doc);
+    if (plan.length && OCR()) { for (const j of plan) enqueue(doc.id, j.p, j.kind); runQueue(); }
+    changed();
+  }
+  // файл переместили или переименовали — указать его заново; другой размер — значит, другая редакция: перечитать
+  async function relink(doc, f) {
+    if (!f) return false;
+    if (doc.src && f.size && doc.src.size && f.size !== doc.src.size) { await refreshLinked(doc, f); return true; }
+    doc.src = srcOf({ ...f, folder: doc.src && doc.src.folder, path: doc.src && doc.src.path }); delete doc.missing;
+    files.delete(doc.id); pdfCache.delete(doc.id);
+    await save(doc); changed(); return true;
+  }
+  const FOLD_KEY = 'toir-papki';
+  function folders() { try { const v = JSON.parse(localStorage.getItem(FOLD_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+  function saveFolders(v) { try { localStorage.setItem(FOLD_KEY, JSON.stringify(v)); } catch (e) {} }
+  const native = !NATIVE ? null : {
+    pickFiles: multiple => nativeAsk('pickFiles', !!multiple),          // → [{ uri, name, size, mime, modified }] | null
+    pickFolder: async () => { const f = await nativeAsk('pickFolder'); if (f) { const l = folders().filter(x => x.uri !== f.uri); l.push({ uri: f.uri, name: f.name, added: Date.now() }); saveFolders(l); } return f; },
+    listFolder: uri => nativeJson('listFolder', uri),                   // → все файлы папки и вложенных | null (доступа нет)
+    fileInfo: uri => nativeJson('fileInfo', uri),
+    folders,
+    forgetFolder(uri) { saveFolders(folders().filter(x => x.uri !== uri)); try { NATIVE.releaseFolder(uri); } catch (e) {} }
+  };
 
   /* распознавание в фоне: очередь страниц. Сначала сканы (Tesseract), потом фото и картинки (PP-OCRv5),
      в конце — сканы, которые Tesseract прочитал неуверенно (ещё раз PP-OCRv5): движок меняется реже, памяти нужно меньше. */
@@ -321,6 +391,10 @@
       docs: list.map(d => ({ id: d.id, name: d.name, kind: d.kind, pages: d.pages, ...(d.ocr ? { ocr: d.ocr, ocrPlan: d.ocrPlan.map(j => ({ p: j.p, kind: j.kind })) } : {}), ...(d.ocrAt ? { ocrAt: d.ocrAt } : {}), ...(d.section ? { section: d.section } : {}), ...(d.device ? { device: d.device } : {}), added: d.added })) };
     const name = `biblioteka-${day}.json`, blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
     const done = `Выгружен текст ${list.length} материалов и словарь. Файл можно прислать для проверки поиска.`;
+    if (NATIVE) {                                              // APK: файл сохраняется через окно выбора места
+      const ok = await nativeAsk('saveText', name, JSON.stringify(data));
+      status(ok ? done : 'Выгрузка отменена.', ok ? 'ok' : 'warn'); return;
+    }
     let dl = null;
     try { if (window.claude && window.claude.use) dl = await window.claude.use('downloads'); } catch (e) { dl = null; }
     if (dl) {
@@ -335,6 +409,8 @@
 
   async function init() {
     let stored = true;
+    // APK: поток pdf.js — из blob (запросы изнутри потоков WebView не всегда проходят через приложение)
+    if (NATIVE && PDF()) { try { const t = await (await fetch('/pdfjs/pdf.worker.min.js')).text(); PDF().GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([t], { type: 'text/javascript' })); } catch (e) { console.warn('ТОиР: pdf.worker', e); } }
     try {
       db = await idbOpen();
       const all = await idb('docs', 'readonly', s => s.getAll());
@@ -346,7 +422,7 @@
   }
 
   window.Biblioteka = {
-    E, docs, on, init, addFiles, saveNote, update, remove, restore, fileOf, pdfOf, vpRect, isImage,
+    E, docs, on, init, addFiles, saveNote, update, remove, restore, fileOf, pdfOf, vpRect, isImage, native, relink, refreshLinked,
     get hasPdf() { return !!PDF(); }, get hasOcr() { return !!OCR(); },
     get engine() { return engPref; }, setEngine, recognizeDoc, recognizeAll, recognizePage, stopOcr, ocrPending, inQueue,
     get synonyms() { return synActive; }, setSynonyms, DEFAULT_SYNONYMS, exportText,
