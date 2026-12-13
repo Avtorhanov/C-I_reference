@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="ТОиР">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -22,15 +22,20 @@
 <main id="home">
   <header class="top">
     <div class="top-row">
-      <div class="brand"><h1>ТОиР-справочник</h1><span class="mono dim" id="stat">библиотека пуста</span></div>
-      <button class="ico" id="openSearch" type="button" aria-label="Поиск по библиотеке"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button>
+      <h1 class="brand">Справочник<span>ТОиР</span></h1>
       <button class="ico" id="openSettings" type="button" aria-label="Настройки"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg></button>
+    </div>
+    <div class="status"><i></i><span id="stat">Без сети · библиотека пуста</span></div>
+    <div class="tools" role="toolbar" aria-label="Инструменты">
+      <button class="tool tool-q" id="openSearch" type="button" aria-label="Поиск по библиотеке"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg><span>Спросите своими словами…</span></button>
+      <button class="tool small" id="zoomOut" type="button" aria-label="Мельче">A−</button>
+      <button class="tool" id="zoomIn" type="button" aria-label="Крупнее">A+</button>
     </div>
     <div class="tabs-wrap">
       <nav class="tabs" id="sections" aria-label="Разделы"></nav>
-      <button class="tab-add" id="addSection" type="button" aria-label="Новый раздел">+</button>
+      <button class="tab-add" id="addSection" type="button" aria-label="Новый раздел"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
     </div>
-    <nav class="tabs kinds" id="kinds" aria-label="Вид материалов"></nav>
+    <div class="tabs-wrap kinds-wrap"><nav class="tabs kinds" id="kinds" aria-label="Вид материалов"></nav></div>
   </header>
   <div class="wrap" id="homeList" aria-live="polite"></div>
 </main>
@@ -88,19 +93,19 @@
 
 <!-- Заметка или неисправность: запись -->
 <section class="screen" id="editScreen" hidden aria-labelledby="eHead">
-  <div class="bar"><button class="ico back" type="button" aria-label="Назад"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <div class="bar">
     <div class="bar-t"><b id="eHead">Новая запись</b><span id="eDraft"></span></div>
-    <button class="save" id="eSave" type="button">Сохранить</button></div>
+    <button class="ico back" type="button" aria-label="Закрыть"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
   <form class="wrap form" id="eForm" autocomplete="off">
-    <div class="seg" role="group" aria-label="Вид записи" id="eType"><button type="button" data-t="note">Заметка</button><button type="button" data-t="fault">Неисправность</button></div>
+    <div class="seg" role="group" aria-label="Вид записи" id="eType"><button type="button" data-t="note"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>Заметка</button><button type="button" data-t="fault"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.1L3.5 17.2a1.8 1.8 0 0 0 2.6 2.6l5.8-5.8a4 4 0 0 0 5.1-5.4l-2.4 2.4-2.3-.5-.5-2.3z"/></svg>Неисправность</button></div>
     <div data-for="note">
-      <label class="lbl" for="eTitle">Заголовок <i>необязательно</i></label><input id="eTitle" placeholder="SG-004A — замер напряжения">
+      <label class="lbl" for="eTitle">Заголовок <i>необязательно — иначе первая строка</i></label><input id="eTitle" placeholder="SG-004A — замер напряжения">
       <label class="lbl" for="eText">Текст</label><textarea id="eText" rows="7" placeholder="Что делали, что помогло…"></textarea>
     </div>
     <div data-for="fault">
-      <label class="lbl" for="eDesc">Описание</label><textarea id="eDesc" rows="4" placeholder="Что происходит: показания скачут, нет связи HART…"></textarea>
-      <label class="lbl" for="eFix">Устранение и причины <i>пусто — неисправность не решена</i></label><textarea id="eFix" rows="4" placeholder="Причина и что помогло"></textarea>
-      <details class="more"><summary>Дополнительно</summary>
+      <label class="lbl" for="eDesc">Описание <i>первая строка — название в списке</i></label><textarea id="eDesc" rows="4" placeholder="Что происходит: показания скачут, нет связи HART…"></textarea>
+      <label class="lbl" for="eFix">Устранение и причины <i>что сделали и почему</i></label><textarea id="eFix" rows="4" placeholder="Причина и что помогло"></textarea><p class="fhint">Пусто — неисправность останется во вкладке «Неисправности», устранение допишете потом.</p>
+      <details class="more"><summary><span><small>Дополнительно · необязательно</small>Инструменты, безопасность, условия</span></summary>
         <label class="lbl" for="eTools">Инструменты и запчасти</label><input id="eTools">
         <label class="lbl" for="eSafety">Меры безопасности</label><input id="eSafety">
         <label class="lbl" for="eCond">Условия эксплуатации</label><input id="eCond" placeholder="мороз −30, вибрация, улица">
@@ -109,6 +114,7 @@
     <label class="lbl">Раздел</label><div class="chips" id="eSec"></div>
     <label class="lbl" for="eDev">Прибор <i>необязательно</i></label><input id="eDev" list="devNames" placeholder="Метран-150, Rosemount 3051…">
   </form>
+  <div class="dock"><button class="primary" id="eSave" type="button"><span id="eSaveT">Сохранить</span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div>
 </section>
 
 <!-- Настройки -->

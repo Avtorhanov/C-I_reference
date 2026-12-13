@@ -14,7 +14,7 @@
  * toir-v9: справочник и поиск — одно приложение (index.html, js/biblioteka.js, js/spravochnik.js, css/app.css):
  *          разделы одним уровнем, экран поиска с подсказками, страница на весь экран; каталог v1 убран.
  */
-var VERSION = 'toir-v10';
+var VERSION = 'toir-v11';
 var OCR_CACHE = 'toir-ocr-1';   // модели — в своём кэше: при обновлении приложения 40 МБ не скачиваются заново
 var SHELL = [
   './',
