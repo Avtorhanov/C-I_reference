@@ -999,11 +999,31 @@
     if (top() === 'searchScreen' && sugOn) suggest();
   });
 
+  /* ---------- вход по ссылке: index.html?q=вопрос&pribor=прибор (из 3D-стенда, 3d.html) ---------- */
+  function openFromLink() {
+    const qs = new URLSearchParams(location.search), q0 = (qs.get('q') || '').trim();
+    if (!q0) return;
+    history.replaceState(null, '', location.pathname);
+    const want = (qs.get('pribor') || '').trim();
+    // прибор в библиотеке может называться иначе («Розмаунт 3051», «3051CD»): сначала точное имя, потом по номеру модели
+    let dev = want && docsOfDevice(want).length ? want : '';
+    const num = (want.match(/\d{3,}/) || [])[0];
+    if (!dev && num) {
+      const cnt = new Map();
+      for (const d of docs.values()) if (d.device && devKey(d.device).includes(num)) cnt.set(d.device, (cnt.get(d.device) || 0) + 1);
+      dev = [...cnt].sort((a, b) => b[1] - a[1]).map(x => x[0])[0] || '';
+    }
+    openSearch(dev ? { type: 'device', name: dev } : null);
+    $('#q').value = dev || !want ? q0 : want + ' ' + q0; $('#qClear').hidden = false;
+    submit();
+  }
+
   /* ---------- запуск ---------- */
   renderHome();
   (async () => {
     const r = await B.init();
     syncSections(); renderHome();
+    openFromLink();
     if (r.synAdded) toast(`В ваш словарь синонимов добавлены новые строки из стандартного: ${r.synAdded}.`, 'ok');
     if (!B.hasPdf) toast('Модуль чтения PDF не загрузился. Откройте приложение один раз при интернете — дальше работает без сети.', 'warn');
     // в APK всё уже внутри приложения — service worker не нужен

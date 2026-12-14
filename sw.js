@@ -13,8 +13,10 @@
  * toir-v10: файлы и папки телефона без копии (APK), «Указать файл заново».
  * toir-v9: справочник и поиск — одно приложение (index.html, js/biblioteka.js, js/spravochnik.js, css/app.css):
  *          разделы одним уровнем, экран поиска с подсказками, страница на весь экран; каталог v1 убран.
+ * toir-v12: 3D-стенд (3d.html, js/model3d/, three.js r170 в js/vendor/three) — перепадчик Rosemount 3051CD по шаблону формы;
+ *           поиск по ссылке index.html?q=…&pribor=….
  */
-var VERSION = 'toir-v11';
+var VERSION = 'toir-v12';
 var OCR_CACHE = 'toir-ocr-1';   // модели — в своём кэше: при обновлении приложения 40 МБ не скачиваются заново
 var SHELL = [
   './',
@@ -27,6 +29,14 @@ var SHELL = [
   'js/ocr/ocr.js',
   'js/ocr/tess-worker.js',
   'js/ocr/pp-worker.js',
+  '3d.html',
+  'js/model3d/viewer.js',
+  'js/model3d/signal.js',
+  'js/model3d/stend.js',
+  'js/model3d/shablony/pdt-koplanarnyj.json',
+  'js/model3d/pribory/rosemount-3051cd.json',
+  'js/vendor/three/three.module.min.js',
+  'js/vendor/three/OrbitControls.js',
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png'

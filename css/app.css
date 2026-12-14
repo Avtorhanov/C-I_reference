@@ -320,3 +320,5 @@ details.more .lbl:first-of-type{margin-top:2px}
 .toast.err{border-color:var(--errline);background:#241418}.toast.err::before{background:var(--err)}
 .toast button{min-height:34px;padding:0 10px;border-color:var(--softline);background:var(--soft);color:var(--acc2);font-size:13px}
 body.ocr-on .toast{bottom:calc(150px + var(--safe-b))}
+/* ссылка-кнопка (Настройки → 3D-модели) */
+.btnlink{display:flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--softline);background:var(--soft);color:var(--acc2);font-weight:750;font-size:14.5px;text-decoration:none}

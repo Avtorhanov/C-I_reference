@@ -7,10 +7,10 @@ cd "$(dirname "$0")/.."
 A=android/app/src/main/assets
 rm -rf "$A/www" "$A/pdfjs"
 mkdir -p "$A/www/js" "$A/pdfjs"
-cp index.html manifest.webmanifest "$A/www/"
+cp index.html 3d.html manifest.webmanifest "$A/www/"
 cp -r css icons "$A/www/"
 cp js/biblioteka.js js/spravochnik.js "$A/www/js/"
-cp -r js/search js/ocr js/vendor "$A/www/js/"
+cp -r js/search js/ocr js/vendor js/model3d "$A/www/js/"
 PDFJS=https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174
 curl -fsSL --retry 3 -o "$A/pdfjs/pdf.min.js" "$PDFJS/pdf.min.js"
 curl -fsSL --retry 3 -o "$A/pdfjs/pdf.worker.min.js" "$PDFJS/pdf.worker.min.js"

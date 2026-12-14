@@ -1,0 +1,190 @@
+/* 3D-стенд (3d.html): прибор из js/model3d/pribory/<id>.json по шаблону из js/model3d/shablony/<шаблон>.json.
+ * Вкладки: работа (сигнал и настройка), неисправности, размеры (спросить недостающее), деталь (поиск в справочнике).
+ * Введённые размеры хранятся на телефоне: localStorage «toir-3d-<id прибора>». */
+import { createViewer } from './viewer.js';
+import { createSim, defaults, checkRange, fmt } from './signal.js';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const devId = new URLSearchParams(location.search).get('pribor') || 'rosemount-3051cd';
+
+let toastT = 0;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3500); }
+
+(async () => {
+  let dev, tpl;
+  try {
+    dev = await (await fetch(`js/model3d/pribory/${devId}.json`)).json();
+    tpl = await (await fetch(`js/model3d/shablony/${dev.template}.json`)).json();
+  } catch (e) { $('#sub').textContent = 'Не удалось открыть описание прибора.'; return; }
+  const hasApp = await fetch('index.html', { method: 'HEAD' }).then(r => r.ok).catch(() => false);
+
+  $('#ttl').textContent = dev.name;
+  $('#sub').textContent = `${dev.isa.split(' ')[0]} · шаблон «${tpl.name.split(',')[0].toLowerCase()}» · проба`;
+  document.title = `${dev.name} — 3D`;
+
+  /* ---------- размеры: шаблон ← документ ← пользователь ---------- */
+  const KEY = 'toir-3d-' + dev.id;
+  let mine = {}; try { mine = JSON.parse(localStorage.getItem(KEY) || '{}').values || {}; } catch (e) {}
+  const saveMine = () => { try { localStorage.setItem(KEY, JSON.stringify({ values: mine })); } catch (e) {} };
+  const valueOf = p => mine[p.id] ?? dev.values[p.id]?.v ?? p.def;
+  const statusOf = p => mine[p.id] !== undefined ? ['me', 'введено вами'] : dev.values[p.id] ? ['doc', 'из документа, ' + dev.values[p.id].src] : ['nv', 'не проверено · размер шаблона'];
+  const allValues = () => Object.fromEntries(tpl.params.map(p => [p.id, valueOf(p)]));
+
+  const viewer = createViewer({ canvas: $('#cv'), labels: $('#labels') });
+  viewer.build(tpl, allValues());
+  window.toir3d = viewer;   // для проверки в Playwright: toir3d.triangles
+
+  /* ---------- вид ---------- */
+  const look = { explode: false, cut: false, xray: false, labels: false };
+  document.querySelector('.vtools').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const v = b.dataset.v;
+    if (v === 'reset') { viewer.reset(); return; }
+    look[v] = !look[v]; b.setAttribute('aria-pressed', look[v]);
+    if (v === 'explode') viewer.setExplode(look[v]);
+    if (v === 'cut') viewer.setCut(look[v]);
+    if (v === 'xray') viewer.setXray(look[v]);
+    if (v === 'labels') viewer.setLabels(look[v]);
+  });
+
+  /* ---------- вкладки ---------- */
+  function tab(name) {
+    document.querySelectorAll('.tabs3 button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
+    for (const t of ['work', 'faults', 'dims', 'part']) $('#tab-' + t).hidden = t !== name;
+  }
+  document.querySelector('.tabs3').addEventListener('click', e => { const b = e.target.closest('button'); if (b) tab(b.dataset.tab); });
+
+  /* ---------- работа ---------- */
+  const s = dev.signal, st = defaults(dev), sim = createSim(dev);
+  $('#dp').max = (s.url.v * 1.15).toFixed(1); $('#dp').value = st.dp;
+  $('#lrv').value = st.lrv; $('#urv').value = st.urv;
+  $('#damp').min = s.damping.min; $('#damp').max = 10; $('#damp').value = st.damping;
+  $('#U').value = st.U; $('#R').value = st.R;
+  $('#srcRange').textContent = `${s.lrv.src[0].toUpperCase() + s.lrv.src.slice(1)}. ВПИ датчика ${fmt(s.url.v, 2)} ${s.unit} — ${s.url.src}.`;
+  $('#srcTransfer').textContent = s.transfer.src + '. Отсечка малых расходов — не проверено, не моделируется.';
+  $('#srcDamp').textContent = s.damping.src + '. Ползунок до 10 с, в приборе до 60 с.';
+  $('#srcAlarm').textContent = s.alarm.src + '.';
+  $('#srcSupply').textContent = s.supply.src + '. Сопротивление и напряжение источника задаёте вы.';
+  $('#srcAll').innerHTML = `Прибор: ${esc(dev.name)}, ${esc(dev.maker)}. Документ: ${esc(dev.doc)}. Карточка: ${esc(dev.card)}.<br><br>${esc(dev.about)}<br><br>${esc(tpl.about)}<br><br>${esc(s.static.src)}.`;
+  $('#segAlarmSet').innerHTML = Object.entries(s.alarm.sets).map(([k, v]) => `<button type="button" data-v="${k}">${esc(v.name)} ${fmt(v.lo, 2)} / ${fmt(v.hi, 2)}</button>`).join('');
+  function seg(id, key) {
+    const el = $(id), paint = () => el.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === st[key]));
+    el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; st[key] = b.dataset.v; paint(); });
+    paint();
+  }
+  seg('#segTransfer', 'transfer'); seg('#segAlarmSet', 'alarmSet'); seg('#segAlarmLvl', 'alarmLevel');
+  const num = v => Number(String(v).replace(',', '.'));
+  $('#dp').addEventListener('input', e => { st.dp = num(e.target.value); });
+  $('#damp').addEventListener('input', e => { st.damping = num(e.target.value); });
+  $('#U').addEventListener('input', e => { st.U = num(e.target.value); });
+  $('#R').addEventListener('input', e => { st.R = num(e.target.value); });
+  for (const id of ['lrv', 'urv']) $('#' + id).addEventListener('input', e => {
+    const v = num(e.target.value); if (!isFinite(v)) return;
+    st[id] = v;
+    $('#rangeWarn').innerHTML = checkRange(dev, st.lrv, st.urv).map(w => `<div class="note">${esc(w)}</div>`).join('');
+  });
+
+  const STATE = { ok: 'норма', range: 'вне шкалы', alarm: 'авария', open: 'обрыв', nopower: 'нет питания' };
+  let last = null, uiT = 0, prev = performance.now();
+  function tick(now) {
+    requestAnimationFrame(tick);
+    const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
+    const r = sim.step(st, dt); last = r;
+    const off = r.state === 'open' || r.state === 'nopower';
+    viewer.setSim({
+      defl: r.defl, flow: Math.sqrt(Math.max(0, st.dp) / s.url.v),
+      eqOpen: st.faults.has('eq_open'), plugH: st.faults.has('clog_H'), plugL: st.faults.has('clog_L'),
+      lcd: off ? '' : `${r.I.toFixed(2)}\nмА  ${Math.max(0, Math.min(100, r.pct)).toFixed(1)} %`
+    });
+    if (now - uiT < 100) return; uiT = now;
+    $('#dpV').textContent = `${fmt(st.dp, 1)} ${s.unit}`;
+    $('#dampV').textContent = `${fmt(st.damping, 1)} с`;
+    $('#UV').textContent = `${fmt(st.U, 1)} В`;
+    $('#RV').textContent = `${fmt(st.R)} Ом · Rmax ${fmt(Math.max(0, r.Rmax))} Ом`;
+    $('#kSensed').textContent = `${fmt(r.sensed, 1)} ${s.unit}`;
+    $('#kPct').textContent = `${fmt(r.pct, 1)} %`;
+    $('#kI').textContent = `${fmt(r.I, 2)} мА`;
+    $('#kState').textContent = r.limited ? 'упор по контуру' : STATE[r.state];
+    $('#roI').textContent = `${fmt(r.I, 2)} мА`;
+    $('#roS').textContent = `${fmt(r.sensed, 1)} ${s.unit} · ${r.limited ? 'упор по контуру' : STATE[r.state]}`;
+    const ro = $('#readout'); ro.classList.toggle('alarm', r.state === 'alarm' || off); ro.classList.toggle('warn', r.state === 'range' || r.limited);
+    const html = r.notes.map(n => `<div class="note">${esc(n)}</div>`).join('');
+    if ($('#notes').innerHTML !== html) $('#notes').innerHTML = html;
+  }
+  requestAnimationFrame(tick);
+
+  /* ---------- неисправности ---------- */
+  function setFault(id, on) {
+    if (on) st.faults.add(id); else st.faults.delete(id);
+    const parts = []; for (const f of tpl.faults) if (st.faults.has(f.id)) parts.push(...f.parts);
+    viewer.setFaultParts(parts);
+    renderFaults(); if (!$('#tab-part').hidden) renderPart();
+  }
+  const faultSrc = f => {
+    const d = dev.faults?.[f.id]?.doc;
+    return `${d ? `<span class="tag doc">из документа</span> <span class="src">${esc(d)}</span>` : ''}${f.typical ? `${d ? '<br>' : ''}<span class="tag nv">поведение типовое, не из документа</span>` : ''}`;
+  };
+  const searchBtn = (q, label = 'Найти в справочнике') => q ? `<button type="button" data-q="${esc(q)}">${label}</button>` : '';
+  function faultCard(f) {
+    const on = st.faults.has(f.id);
+    return `<div class="fault${on ? ' on' : ''}"><div class="h"><b>${esc(f.name)}</b><button type="button" class="sw" data-f="${f.id}" aria-pressed="${on}" aria-label="${on ? 'Выключить' : 'Включить'}: ${esc(f.name)}"></button></div>
+      <p>${esc(f.what)}</p><p><b style="color:var(--lbl);font-size:12.5px">Что проверить:</b> ${esc(f.check)}</p><div>${faultSrc(f)}</div>
+      <div class="row">${searchBtn(f.search)}<button type="button" data-show="${f.parts[0]}">Показать деталь</button></div></div>`;
+  }
+  function renderFaults() { $('#faultList').innerHTML = tpl.faults.map(faultCard).join(''); }
+  renderFaults();
+  $('#faultsOff').addEventListener('click', () => { st.faults.clear(); setFault('', false); });
+
+  /* ---------- деталь ---------- */
+  let picked = null;
+  function renderPart() {
+    const p = picked && viewer.info(picked);
+    if (!p) { $('#partBox').innerHTML = '<p class="empty">Коснитесь детали на модели или подписи.</p>'; return; }
+    const faults = tpl.faults.filter(f => f.parts.includes(p.id));
+    const dims = tpl.params.filter(x => x.parts.includes(p.id));
+    $('#partBox').innerHTML = `<section class="panel"><h2>Деталь</h2><b style="font-size:18px">${esc(p.name)}</b><p style="margin:8px 0 12px;color:var(--sub);font-size:14px;line-height:1.45">${esc(p.info)}</p>
+      ${p.search ? `<button type="button" class="primary wide" data-q="${esc(p.search)}">Найти в справочнике</button><p class="src">Вопрос «${esc(p.search)}» по прибору ${esc(dev.device)}.</p>` : ''}</section>
+      ${dims.length ? `<section class="panel"><h2>Размеры</h2>${dims.map(d => `<div class="meta" style="padding:4px 0"><span>${esc(d.sym ? d.sym + ' — ' : '')}${esc(d.name)}</span><b class="mono">${esc(valueOf(d))}${d.unit ? ' ' + d.unit : ''}</b></div><span class="tag ${statusOf(d)[0]}">${esc(statusOf(d)[1])}</span>`).join('')}
+        <button type="button" class="wide" style="margin-top:10px" data-tab="dims">Изменить размеры</button></section>` : ''}
+      ${faults.length ? `<h2 class="cap" style="margin:4px 2px 8px">Неисправности на этой детали</h2>${faults.map(faultCard).join('')}` : ''}`;
+  }
+  viewer.onPick = id => { picked = id; renderPart(); if (id) tab('part'); };
+
+  /* ---------- размеры ---------- */
+  $('#dimsAbout').textContent = dev.about;
+  function renderDims() {
+    $('#dimList').innerHTML = tpl.params.map(p => {
+      const [cls, txt] = statusOf(p);
+      if (p.text) return `<div class="dim3 text"><div class="n">${esc(p.name)}<br><span class="tag ${cls}">${esc(txt)}</span></div><input class="num" data-p="${p.id}" type="text" value="${esc(valueOf(p))}"></div>`;
+      return `<div class="dim3"><div class="s">${esc(p.sym)}</div><div class="n">${esc(p.name)}, ${p.unit}<br><span class="tag ${cls}">${esc(txt)}</span></div>
+        <input class="num" data-p="${p.id}" type="number" inputmode="decimal" min="${p.min}" max="${p.max}" step="1" value="${esc(valueOf(p))}"></div>`;
+    }).join('');
+  }
+  renderDims();
+  let rebuildT = 0;
+  $('#dimList').addEventListener('focusin', e => { const p = tpl.params.find(x => x.id === e.target.dataset.p); if (p) viewer.focus(p.parts); });
+  $('#dimList').addEventListener('focusout', () => viewer.focus([]));
+  $('#dimList').addEventListener('change', e => {
+    const p = tpl.params.find(x => x.id === e.target.dataset.p); if (!p) return;
+    if (p.text) { mine[p.id] = e.target.value.trim(); saveMine(); renderDims(); return; }
+    let v = num(e.target.value);
+    if (!isFinite(v)) { toast('Нужно число.'); e.target.value = valueOf(p); return; }
+    if (v < p.min || v > p.max) { v = Math.min(p.max, Math.max(p.min, v)); toast(`Для шаблона ${p.sym}: от ${p.min} до ${p.max} ${p.unit}.`); }
+    mine[p.id] = v; saveMine();
+    clearTimeout(rebuildT); rebuildT = setTimeout(() => { viewer.build(tpl, allValues()); viewer.setFaultParts([...st.faults].flatMap(id => tpl.faults.find(f => f.id === id)?.parts || [])); viewer.focus(p.parts); renderDims(); }, 150);
+  });
+  $('#dimsReset').addEventListener('click', () => { mine = {}; saveMine(); viewer.build(tpl, allValues()); renderDims(); toast('Размеры шаблона по умолчанию — не проверено.'); });
+
+  /* ---------- общие кнопки: поиск, показать деталь, переключатели ---------- */
+  document.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.f) setFault(b.dataset.f, !st.faults.has(b.dataset.f));
+    else if (b.dataset.q) {
+      if (!hasApp) { toast('Здесь справочника нет — откройте модель из приложения: Настройки → 3D-модели.'); return; }
+      location.href = `index.html?q=${encodeURIComponent(b.dataset.q)}&pribor=${encodeURIComponent(dev.device)}`;
+    }
+    else if (b.dataset.show) { picked = b.dataset.show; viewer.select(picked); renderPart(); tab('part'); }
+    else if (b.dataset.tab && !b.closest('.tabs3')) tab(b.dataset.tab);
+  });
+})();
