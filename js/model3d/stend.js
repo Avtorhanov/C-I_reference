@@ -17,7 +17,9 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     dev = await (await fetch(`js/model3d/pribory/${devId}.json`)).json();
     tpl = await (await fetch(`js/model3d/shablony/${dev.template}.json`)).json();
   } catch (e) { $('#sub').textContent = 'Не удалось открыть описание прибора.'; return; }
-  const hasApp = await fetch('index.html', { method: 'HEAD' }).then(r => r.ok).catch(() => false);
+  // справочник рядом? (в отдельной пробной странице его нет — тогда без кнопки «назад» и без перехода в поиск)
+  const hasApp = await fetch('js/spravochnik.js', { method: 'HEAD' }).then(r => r.ok).catch(() => false);
+  if (!hasApp) $('#back').hidden = true;
 
   $('#ttl').textContent = dev.name;
   $('#sub').textContent = `${dev.isa.split(' ')[0]} · шаблон «${tpl.name.split(',')[0].toLowerCase()}» · проба`;
