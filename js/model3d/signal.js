@@ -49,18 +49,18 @@ export function createSim(dev) {
       notes.push(`Аварийный сигнал ${st.alarmLevel === 'lo' ? '≤' : '≥'} ${fmt(I, 2)} мА (${set.name}; ${s.alarm.src}).`);
     }
 
-    const sup = s.supply;
+    const sup = s.supply, ref = sup.ref || 'с. 87';   // страница документа о питании (у созданных в справочнике — своя)
     const Rmax = sup.k * (st.U - sup.min);   // формула из документа
     let limited = false;
     if (st.faults.has('open')) { I = 0; state = 'open'; notes.push('Цепь разорвана — тока нет.'); }
-    else if (st.U < sup.min) { I = 0; state = 'nopower'; notes.push(`Питание ${fmt(st.U, 1)} В ниже ${fmt(sup.min, 1)} В — прибор не включается (с. 87).`); }
+    else if (st.U < sup.min) { I = 0; state = 'nopower'; notes.push(`Питание ${fmt(st.U, 1)} В ниже ${fmt(sup.min, 1)} В — прибор не включается (${ref}).`); }
     else if (st.R > 0) {
       // на клеммах должно остаться не меньше минимального напряжения: ток не больше (U − Umin) / R
       const Imax = (st.U - sup.min) / st.R * 1000;
-      if (I > Imax) { I = Imax; limited = true; notes.push(`Сопротивление ${fmt(st.R)} Ом больше допустимого ${fmt(Math.max(0, Rmax))} Ом (Rmax = ${fmt(sup.k, 1)} × (U − ${fmt(sup.min, 1)}), с. 87): ток упирается в ${fmt(Imax, 2)} мА.`); }
+      if (I > Imax) { I = Imax; limited = true; notes.push(`Сопротивление ${fmt(st.R)} Ом больше допустимого ${fmt(Math.max(0, Rmax))} Ом (Rmax = ${fmt(sup.k, 1)} × (U − ${fmt(sup.min, 1)}), ${ref}): ток упирается в ${fmt(Imax, 2)} мА.`); }
     }
-    if (st.U > sup.max) notes.push(`Питание выше ${fmt(sup.max, 1)} В — за пределом документа (с. 87).`);
-    if (st.R < sup.hartMin && state !== 'open') notes.push(`Для связи HART нужно не меньше ${sup.hartMin} Ом в контуре (с. 87).`);
+    if (st.U > sup.max) notes.push(`Питание выше ${fmt(sup.max, 1)} В — за пределом документа (${ref}).`);
+    if (st.R < sup.hartMin && state !== 'open') notes.push(`Для связи HART нужно не меньше ${sup.hartMin} Ом в контуре (${ref}).`);
 
     return { pH, pL, sensed, pv, pct: frac * 100, I, state, limited, Rmax, notes, defl: Math.max(-1, Math.min(1, sensed / s.url.v)) };
   }
