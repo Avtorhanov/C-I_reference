@@ -2,11 +2,12 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>3D-модель прибора — ТОиР-справочник</title>
 <meta name="claude:search" content="Интерактивная 3D-модель датчика разности давлений с клапанным блоком, импульсными линиями и сужающим устройством. Модель вращается пальцем, разносится на детали, показывается в разрезе и на просвет. Ползунок перепада меняет выходной ток 4–20 мА, переключатели включают типовые неисправности, размеры можно ввести вручную. Тренажёр КИПиА, симулятор преобразователя давления.">
 <meta name="theme-color" content="#07101b">
-<link rel="icon" href="icons/icon-192.png">
+<link rel="icon" href="icons/favicon-64.png">
+<script>try{if(localStorage.getItem('toir-tema')==='"light"'){document.documentElement.dataset.theme='light';document.querySelector('meta[name=theme-color]').content='#eef3f9';}}catch(e){}</script>
 <link rel="stylesheet" href="css/app.css">
 <style>
 /* 3D-стенд: модель сверху, под ней вкладки. Экран телефона в первую очередь. */
@@ -15,20 +16,31 @@ body{min-height:100dvh;display:flex;flex-direction:column}
 .top3 .t{flex:1;line-height:1.2}
 .top3 b{display:block;font-size:17px}
 .top3 small{color:var(--dim);font-size:12px}
-.stage{position:relative;height:min(52dvh,520px);min-height:300px;background:radial-gradient(120% 90% at 50% 35%,#13233a 0%,#07101b 75%);touch-action:none;overflow:hidden}
+.stage{position:relative;height:min(52dvh,520px);min-height:300px;background:radial-gradient(120% 90% at 50% 35%,#13233a 0%,#07101b 75%);touch-action:none;overflow:hidden;transition:height .25s var(--ease)}
+:root[data-theme=light] .stage{background:radial-gradient(120% 90% at 50% 35%,#ffffff 0%,#dbe5f0 80%)}
+/* на весь экран: модель поверх всего, кнопки вида и ток остаются */
+body.fs{overflow:hidden}
+body.fs .stage{position:fixed;inset:0;z-index:50;height:100dvh;min-height:0;padding-top:var(--safe-t)}
+body.fs .vtools{top:calc(8px + var(--safe-t))}
+body.fs .readout{bottom:calc(8px + var(--safe-b))}
+.stage:fullscreen{width:100%;height:100%}
+.vtools [data-v=full]{width:36px;padding:0;flex:none}
+.vtools [data-v=full] svg{width:18px;height:18px}
+.vtools [data-v=full] .i-x{display:none}
+body.fs .vtools [data-v=full] .i-x{display:block}body.fs .vtools [data-v=full] .i-fs{display:none}
 .stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .vtools{position:absolute;top:8px;left:8px;right:8px;display:flex;gap:5px;flex-wrap:nowrap;z-index:2;pointer-events:none}
-.vtools button{pointer-events:auto;min-height:36px;padding:0 9px;border-radius:10px;font-size:12.5px;background:rgba(17,26,39,.82);backdrop-filter:blur(6px)}
+.vtools button{pointer-events:auto;min-height:36px;padding:0 9px;border-radius:10px;font-size:12.5px;background:var(--glass);backdrop-filter:blur(6px)}
 .vtools button[aria-pressed=true]{border-color:var(--acc);background:var(--soft);color:var(--acc2);box-shadow:var(--glow)}
 .vtools .sp{flex:1}
 .vtools [data-v=reset]{width:36px;padding:0;flex:none}
-.readout{position:absolute;left:8px;bottom:8px;z-index:2;padding:7px 11px;border-radius:12px;border:1px solid var(--line);background:rgba(7,16,27,.84);backdrop-filter:blur(6px);pointer-events:none}
+.readout{position:absolute;left:8px;bottom:8px;z-index:2;padding:7px 11px;border-radius:12px;border:1px solid var(--line);background:var(--glass);backdrop-filter:blur(6px);pointer-events:none}
 .readout .ma{font:600 26px/1.05 var(--mono)}
 .readout .sub{color:var(--dim);font:500 12px var(--mono)}
 .readout.alarm{border-color:var(--errline)}.readout.alarm .ma{color:var(--err)}
 .readout.warn{border-color:var(--amberline)}.readout.warn .ma{color:var(--amber)}
 .labels{position:absolute;inset:0;z-index:1;pointer-events:none}
-.lbl3d{position:absolute;left:0;top:0;pointer-events:auto;min-height:26px;padding:2px 8px;border-radius:8px;font-size:11.5px;font-weight:700;white-space:nowrap;background:rgba(13,23,36,.86);border:1px solid var(--line2);color:var(--sub)}
+.lbl3d{position:absolute;left:0;top:0;pointer-events:auto;min-height:26px;padding:2px 8px;border-radius:8px;font-size:11.5px;font-weight:700;white-space:nowrap;background:var(--glass);border:1px solid var(--line2);color:var(--sub)}
 .lbl3d.on{border-color:var(--acc);color:var(--acc2);box-shadow:var(--glow)}
 .tabs3{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;padding:6px 10px 0;position:sticky;top:0;background:var(--bg);z-index:3}
 .tabs3 button{min-height:40px;padding:0 4px;border-radius:10px 10px 0 0;border-bottom:0;background:var(--deep);color:var(--dim);font-size:13px}
@@ -45,7 +57,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .kv small{display:block;color:var(--mute);font-size:11.5px}
 .kv b{font:600 15px var(--mono)}
 .src{color:var(--mute);font-size:12px;line-height:1.35;margin:4px 0 0}
-.note{border:1px solid var(--amberline);background:var(--amberbg);color:#f6cf9f;border-radius:10px;padding:7px 10px;font-size:13px;margin:0 0 6px}
+.note{border:1px solid var(--amberline);background:var(--amberbg);color:var(--amber);border-radius:10px;padding:7px 10px;font-size:13px;margin:0 0 6px}
 .fault{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:11px 12px;margin:0 0 8px}
 .fault.on{border-color:var(--errline);background:var(--errbg)}
 .fault .h{display:flex;align-items:center;gap:10px}
@@ -88,6 +100,7 @@ details.panel[open] summary{margin-bottom:10px}
     <button type="button" data-v="labels" aria-pressed="false">Подписи</button>
     <span class="sp"></span>
     <button type="button" data-v="reset" aria-label="Вид по умолчанию">⟲</button>
+    <button type="button" data-v="full" aria-pressed="false" aria-label="На весь экран"><svg class="i-fs" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><svg class="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   </div>
   <div class="readout" id="readout"><div class="ma" id="roI">—</div><div class="sub" id="roS"></div></div>
 </div>

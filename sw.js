@@ -15,8 +15,10 @@
  *          разделы одним уровнем, экран поиска с подсказками, страница на весь экран; каталог v1 убран.
  * toir-v12: 3D-стенд (3d.html, js/model3d/, three.js r170 в js/vendor/three) — перепадчик Rosemount 3051CD по шаблону формы;
  *           поиск по ссылке index.html?q=…&pribor=….
+ * toir-v13: меню из кнопок (ссылка, поиск, A−/A+, 3D, отправить, настройки), светлая тема, справка, обмен пакетом .toir.json,
+ *           3D-модель по документу (js/model3d/analiz.js), полный экран в 3D, диафрагма с вырезом, новая иконка.
  */
-var VERSION = 'toir-v12';
+var VERSION = 'toir-v13';
 var OCR_CACHE = 'toir-ocr-1';   // модели — в своём кэше: при обновлении приложения 40 МБ не скачиваются заново
 var SHELL = [
   './',
@@ -33,13 +35,18 @@ var SHELL = [
   'js/model3d/viewer.js',
   'js/model3d/signal.js',
   'js/model3d/stend.js',
+  'js/model3d/analiz.js',
   'js/model3d/shablony/pdt-koplanarnyj.json',
   'js/model3d/pribory/rosemount-3051cd.json',
   'js/vendor/three/three.module.min.js',
   'js/vendor/three/OrbitControls.js',
   'manifest.webmanifest',
   'icons/icon-192.png',
-  'icons/icon-512.png'
+  'icons/icon-512.png',
+  'icons/icon-180.png',
+  'icons/icon-192-maskable.png',
+  'icons/icon-512-maskable.png',
+  'icons/favicon-64.png'
 ];
 // Модели распознавания: тяжёлые, поэтому не мешают установке. Сборка Tesseract без SIMD (для старых телефонов)
 // скачивается только там, где она нужна.

@@ -1,6 +1,7 @@
 /* 3D-просмотр прибора по шаблону формы (js/model3d/shablony/*.json).
  * Шаблон — данные: параметры с размерами, детали из простых тел (цилиндр, коробка, труба по точкам, мембрана,
- * гофрированная мембрана, болт, вентиль), смещения для разнесённого вида. Размеры в шаблоне — выражения
+ * гофрированная мембрана, болт, вентиль, диафрагма с отверстием), смещения для разнесённого вида. Деталь с «cutaway» всегда
+ * показана с вырезом (передняя половина снята) — так видно сужение потока в диафрагме и отборы давления. Размеры в шаблоне — выражения
  * от параметров («B + 34», «Hf + Hm/2»). Код здесь общий для всех шаблонов; под прибор пишется только JSON.
  * Приёмы просмотра (разнесённый вид, разрез, рентген, подписи) — по мотивам machine-skill (MIT, AirsupHQ),
  * код свой. three.js r170 лежит в js/vendor/three — без сети. */
@@ -94,6 +95,11 @@ export function createViewer({ canvas, labels }) {
         const pr = [[ri, -h / 2], [r, -h / 2], [r, h / 2], [ri, h / 2], [ri, -h / 2]].map(([x, y]) => new THREE.Vector2(x, y));
         add(orient(new THREE.LatheGeometry(pr, 56), p.axis), p.mat); break;
       }
+      case 'orifice': {   // диафрагма: пластина с отверстием rb, фаска на выходе (по оси +)
+        const R = ev(p.r, sc), rb = ev(p.rb, sc), h = ev(p.h, sc), ch = Math.min(h * 0.7, (R - rb) * 0.3);
+        const pr = [[rb, -h / 2], [R, -h / 2], [R, h / 2], [rb + ch, h / 2], [rb, h / 2 - ch], [rb, -h / 2]].map(([x, y]) => new THREE.Vector2(x, y));
+        add(orient(new THREE.LatheGeometry(pr, 64), p.axis), p.mat); break;
+      }
       case 'box': {
         const s = p.size.map(x => ev(x, sc));
         add(new THREE.BoxGeometry(s[0], s[1], s[2]), p.mat); break;
@@ -155,11 +161,12 @@ export function createViewer({ canvas, labels }) {
         if (p.radial) { const d = new THREE.Vector3(o.x, 0, o.z).normalize().multiplyScalar(p.radial); ex.add(d); }
         root.add(g);
         const box = new THREE.Box3().setFromObject(g); const c = box.getCenter(new THREE.Vector3()).sub(g.position);
-        const rec = { id: p.id + (offs.length > 1 ? '_' + i : ''), pick, group: g, home: hp, ex, sim: p.sim, shell: !!p.shell, meshes: ms, center: c, spin: ms.spin, spinAxis: ms.spinAxis };
+        ms.forEach(m => { m.userData.cutaway = !!p.cutaway; });
+        const rec = { id: p.id + (offs.length > 1 ? '_' + i : ''), pick, group: g, home: hp, ex, sim: p.sim, shell: !!p.shell, cutaway: !!p.cutaway, meshes: ms, center: c, spin: ms.spin, spinAxis: ms.spinAxis };
         parts.push(rec);
         if (!byPick.has(pick)) byPick.set(pick, { id: pick, name: meta.name || pick, info: meta.info || '', search: meta.search || '', label: !!meta.label, items: [] });
         byPick.get(pick).items.push(rec);
-        if (p.sim === 'flow') makeFlow(g, ev(p.r, sc), ev(p.h, sc));
+        if (p.sim === 'flow') makeFlow(g, ev(p.ri || p.r, sc), ev(p.h, sc), sc.beta || 0.6);
         if (p.sim === 'plugH' || p.sim === 'plugL') g.visible = false;
       });
     }
@@ -172,15 +179,25 @@ export function createViewer({ canvas, labels }) {
     root.clear(); parts = []; byPick = new Map(); flow = null;
     if (labels) labels.innerHTML = '';
   }
-  function makeFlow(g, r, len) {
-    const n = 46, geo = new THREE.SphereGeometry(r * 0.06, 8, 6);
-    const mat = new THREE.MeshStandardMaterial({ color: 0xbfe3ff, emissive: 0x2a5f8f, roughness: 0.4 });
+  // поток газа: частицы идут по линиям тока — у диафрагмы (x = 0) сжимаются к оси и ускоряются, за ней — «сжатое сечение»
+  // и медленное восстановление. Цвет — давление: тёплый (как газ в линии «+») до диафрагмы, холодный («−») после.
+  function makeFlow(g, r, len, beta) {
+    const n = 150, geo = new THREE.SphereGeometry(Math.max(1.2, r * 0.045), 8, 6);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x1a2a3a, roughness: 0.4 });
     mat.userData.base = { transparent: false, opacity: 1, emissive: mat.emissive.clone(), emissiveIntensity: 1 };
     const m = new THREE.InstancedMesh(geo, mat, n); m.userData.noPick = true;
-    const seeds = []; for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * r * 0.75; seeds.push({ x: (Math.random() - 0.5) * len, y: Math.cos(a) * rr, z: Math.sin(a) * rr }); }
-    g.add(m); flow = { m, seeds, len };
+    m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
+    const seeds = []; for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * r * 0.86; seeds.push({ x: (Math.random() - 0.5) * len, y: Math.cos(a) * rr, z: Math.sin(a) * rr, j: 0.85 + 0.3 * Math.random() }); }
+    g.add(m); flow = { m, seeds, len, D: 2 * r, beta, hi: new THREE.Color(MATS.gasH.color), lo: new THREE.Color(MATS.gasL.color) };
   }
-
+  // доля радиуса трубы, по которой идёт струя в точке x, и давление 0…1 (1 — до диафрагмы)
+  function flowShape(x) {
+    const D = flow.D, b = flow.beta, k0 = b * 0.92, kvc = b * 0.78, xvc = 0.4 * D;
+    const sm = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+    if (x < 0) { const e = Math.exp(-((x / (0.55 * D)) ** 2)); return { k: 1 - (1 - k0) * e, p: 1 - 0.25 * e }; }
+    if (x < xvc) { const t = sm(x / xvc); return { k: k0 + (kvc - k0) * t, p: 0.75 - 0.75 * t }; }
+    const t = sm((x - xvc) / (2.4 * D)); return { k: kvc + (1 - kvc) * t, p: 0.35 * t };
+  }
   /* ---------- подписи ---------- */
   function makeLabels() {
     if (!labels) return;
@@ -202,7 +219,7 @@ export function createViewer({ canvas, labels }) {
     for (const p of order) {
       const r = p.items[0];
       tmp.copy(r.center).add(r.group.position);
-      if (cut && tmp.z > 40 && r.shell) { p.el.hidden = true; continue; }
+      if ((cut || r.cutaway) && tmp.z > 40 && r.shell) { p.el.hidden = true; continue; }
       tmp.project(camera);
       const off = tmp.z > 1 || Math.abs(tmp.x) > 1.05 || Math.abs(tmp.y) > 1.05;
       p.el.classList.toggle('on', selected === p.id);
@@ -222,8 +239,8 @@ export function createViewer({ canvas, labels }) {
     for (const r of parts) r.group.traverse(o => {
       if (!o.isMesh) return;
       const m = o.material, b = m.userData.base;
-      m.clippingPlanes = cut ? [cutPlane] : null;
-      m.side = cut || o.userData.double || o.geometry.type === 'RingGeometry' || o.geometry.type === 'LatheGeometry' ? THREE.DoubleSide : THREE.FrontSide;
+      m.clippingPlanes = cut || r.cutaway ? [cutPlane] : null;
+      m.side = cut || r.cutaway || o.userData.double || o.geometry.type === 'RingGeometry' || o.geometry.type === 'LatheGeometry' ? THREE.DoubleSide : THREE.FrontSide;
       const ghost = xray && r.shell;
       m.transparent = ghost || b.transparent; m.opacity = ghost ? 0.14 : b.opacity; m.depthWrite = !ghost && !b.transparent;
       m.needsUpdate = true;
@@ -309,15 +326,16 @@ export function createViewer({ canvas, labels }) {
       if (r.sim === 'plugL') r.group.visible = plugs.L;
     }
     if (flow) {
-      const m4 = new THREE.Matrix4(), v = 40 + 260 * flowSpeed;
+      const m4 = new THREE.Matrix4(), c = new THREE.Color(), v = 30 + 170 * flowSpeed;
       flow.seeds.forEach((s, i) => {
-        s.x += v * dt * (0.8 + 0.4 * ((i * 37) % 10) / 10);
+        const sh = flowShape(s.x);
+        s.x += v * dt * s.j / Math.max(0.2, sh.k * sh.k) * 0.5 + v * dt * 0.5 * s.j;   // в сужении быстрее (неразрывность)
         if (s.x > flow.len / 2) s.x -= flow.len;
-        // за сужающим устройством поток ускоряется и сжимается к оси
-        const k = Math.abs(s.x) < 30 ? 0.55 : 1;
-        m4.makeTranslation(s.x, s.y * k, s.z * k); flow.m.setMatrixAt(i, m4);
+        const n = flowShape(s.x);
+        m4.makeTranslation(s.x, s.y * n.k, s.z * n.k); flow.m.setMatrixAt(i, m4);
+        c.copy(flow.lo).lerp(flow.hi, n.p); flow.m.setColorAt(i, c);
       });
-      flow.m.instanceMatrix.needsUpdate = true;
+      flow.m.instanceMatrix.needsUpdate = true; if (flow.m.instanceColor) flow.m.instanceColor.needsUpdate = true;
       flow.m.visible = flowSpeed > 0.001;
     }
   }
@@ -332,7 +350,7 @@ export function createViewer({ canvas, labels }) {
     ndc.set((e.clientX - rc.left) / rc.width * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
     const hits = ray.intersectObjects(root.children, true).filter(h => h.object.isMesh && !h.object.userData.noPick && h.object.visible
-      && !(cut && h.point.z > cutPlane.constant) && !(xray && h.object.userData.shell));
+      && !((cut || h.object.userData.cutaway) && h.point.z > cutPlane.constant) && !(xray && h.object.userData.shell));
     const pick = hits.length ? hits[0].object.userData.pick : null;
     select(pick); api.onPick && api.onPick(pick);
   });

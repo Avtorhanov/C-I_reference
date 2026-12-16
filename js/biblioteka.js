@@ -20,7 +20,8 @@
   /* APK: мост к Android (android/…/MainActivity.java). Ответы на выбор файлов и папок приходят в ToirNative._done */
   const NATIVE = window.ToirAndroid || null;
   const nativeWait = new Map(); let nativeN = 0;
-  window.ToirNative = { _done(id, res) { const f = nativeWait.get(id); if (f) { nativeWait.delete(id); f(res); } } };
+  window.ToirNative = { _done(id, res) { const f = nativeWait.get(id); if (f) { nativeWait.delete(id); f(res); } }, _incoming() { emit('incoming'); } };
+  const hasNative = m => !!NATIVE && typeof NATIVE[m] === 'function';     // у старого APK новых методов моста нет
   const nativeAsk = (method, ...args) => new Promise(res => { const id = 'n' + (++nativeN); nativeWait.set(id, res); try { NATIVE[method](id, ...args); } catch (e) { nativeWait.delete(id); res(null); } });
   const nativeJson = (method, ...args) => { try { return JSON.parse(NATIVE[method](...args)); } catch (e) { return null; } };
   const safUrl = uri => '/saf?u=' + encodeURIComponent(uri);
@@ -237,6 +238,13 @@
     pickFolder: async () => { const f = await nativeAsk('pickFolder'); if (f) { const l = folders().filter(x => x.uri !== f.uri); l.push({ uri: f.uri, name: f.name, added: Date.now() }); saveFolders(l); } return f; },
     listFolder: uri => nativeJson('listFolder', uri),                   // → все файлы папки и вложенных | null (доступа нет)
     fileInfo: uri => nativeJson('fileInfo', uri),
+    // отправить файл через меню телефона (Telegram, Nearby Share, почта…) → true | false | null (метода нет)
+    share: (name, text) => hasNative('shareText') ? nativeAsk('shareText', name, text) : Promise.resolve(null),
+    // скачать по ссылке без ограничений браузера → { uri, name, size, mime } | { error } | null (метода нет)
+    download: url => hasNative('download') ? nativeAsk('download', url) : Promise.resolve(null),
+    // файл, открытый в справочнике из другого приложения («Открыть с помощью», «Поделиться») → content-ссылка | ''
+    incoming: () => { try { return hasNative('incoming') ? String(NATIVE.incoming() || '') : ''; } catch (e) { return ''; } },
+    readUri: uri => readLinked(uri),
     folders,
     forgetFolder(uri) { saveFolders(folders().filter(x => x.uri !== uri)); try { NATIVE.releaseFolder(uri); } catch (e) {} }
   };
@@ -407,6 +415,59 @@
     status(done, 'ok');
   }
 
+  /* обмен между телефонами: пакет «toir-obmen» — записи, текст документов (и по желанию сами файлы), словарь.
+     Слияние ничего не стирает: новое добавляется, у совпавшей записи остаётся более свежая правка, файлы — только недостающие. */
+  const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+  const unb64 = t => { const s = atob(t), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; };
+  const DROP = new Set(['src', 'missing']);
+  async function bundleDocs(opt = {}) {
+    const out = []; let bytes = 0;
+    for (const d of docs.values()) {
+      const note = d.kind === 'note';
+      if (!note && !opt.docs) continue;
+      const o = {}; for (const k of Object.keys(d)) if (!DROP.has(k)) o[k] = d[k];
+      if (!note && opt.files) { const buf = await fileOf(d.id); if (buf) { o.file = b64(buf); bytes += buf.byteLength; } }
+      out.push(o);
+    }
+    return { docs: out, bytes, synonyms: synActive };
+  }
+  async function mergeDocs(list) {
+    const st = { added: 0, updated: 0, same: 0, files: 0 };
+    for (const inc of list || []) {
+      if (!inc || !inc.id || !inc.kind || !Array.isArray(inc.pages)) continue;
+      const file = inc.file ? unb64(inc.file) : null, d = {}; for (const k of Object.keys(inc)) if (k !== 'file' && !DROP.has(k)) d[k] = inc[k];
+      const ex = docs.get(d.id);
+      if (!ex) {
+        docs.set(d.id, d); E.addDoc(d); if (file) { files.set(d.id, file); st.files++; }
+        await save(d, file); st.added++; continue;
+      }
+      const newer = (d.changed || d.added || 0) > (ex.changed || ex.added || 0);
+      if (newer) {
+        for (const k of ['name', 'note', 'section', 'device', 'pages', 'changed', 'ocr', 'ocrLines', 'ocrPlan', 'ocrAt']) if (d[k] !== undefined) ex[k] = d[k];
+        E.addDoc(ex); st.updated++;
+      } else st.same++;
+      const needFile = file && !ex.src && !(await fileOf(ex.id));
+      if (needFile) { files.set(ex.id, file); st.files++; }
+      if (newer || needFile) await save(ex, needFile ? file : null);
+    }
+    changed();
+    return st;
+  }
+  function mergeSynonyms(text) {
+    if (!text || typeof text !== 'string') return 0;
+    const have = new Set(synActive.split(/\r?\n/).map(x => x.trim()));
+    const add = text.split(/\r?\n/).map(x => x.trim()).filter(x => x && !have.has(x));
+    if (add.length) setSynonyms(synActive.replace(/\s+$/, '') + '\n' + add.join('\n'));
+    return add.filter(l => l.includes('=')).length;
+  }
+  // сохранить или отправить текст файлом: APK — окно выбора места, браузер — загрузка
+  async function saveFile(name, text, mime) {
+    if (NATIVE) return !!(await nativeAsk('saveText', name, text));
+    const blob = new Blob([text], { type: mime || 'application/json' }), url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return true;
+  }
+
   async function init() {
     let stored = true;
     // APK: поток pdf.js — из blob (запросы изнутри потоков WebView не всегда проходят через приложение)
@@ -425,7 +486,7 @@
     E, docs, on, init, addFiles, saveNote, update, remove, restore, fileOf, pdfOf, vpRect, isImage, native, relink, refreshLinked,
     get hasPdf() { return !!PDF(); }, get hasOcr() { return !!OCR(); },
     get engine() { return engPref; }, setEngine, recognizeDoc, recognizeAll, recognizePage, stopOcr, ocrPending, inQueue,
-    get synonyms() { return synActive; }, setSynonyms, DEFAULT_SYNONYMS, exportText,
+    get synonyms() { return synActive; }, setSynonyms, DEFAULT_SYNONYMS, exportText, bundleDocs, mergeDocs, mergeSynonyms, saveFile,
     async storageInfo() { try { return navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null; } catch (e) { return null; } }
   };
 })();

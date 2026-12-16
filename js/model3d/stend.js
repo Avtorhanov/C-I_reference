@@ -1,4 +1,6 @@
-/* 3D-стенд (3d.html): прибор из js/model3d/pribory/<id>.json по шаблону из js/model3d/shablony/<шаблон>.json.
+/* 3D-стенд (3d.html): прибор из js/model3d/pribory/<id>.json по шаблону из js/model3d/shablony/<шаблон>.json;
+ * 3d.html?model=<id> — модель, созданная в справочнике по документу (localStorage «toir-3d-modeli», js/model3d/analiz.js).
+ * Кнопка ⛶ — модель на весь экран (Fullscreen API, а где его нет, как на iPhone, — на весь экран окна); «Назад» выходит.
  * Вкладки: работа (сигнал и настройка), неисправности, размеры (спросить недостающее), деталь (поиск в справочнике).
  * Введённые размеры хранятся на телефоне: localStorage «toir-3d-<id прибора>». */
 import { createViewer } from './viewer.js';
@@ -6,7 +8,8 @@ import { createSim, defaults, checkRange, fmt } from './signal.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const devId = new URLSearchParams(location.search).get('pribor') || 'rosemount-3051cd';
+const qs = new URLSearchParams(location.search), userId = qs.get('model'), devId = qs.get('pribor') || 'rosemount-3051cd';
+function userModel(id) { try { return (JSON.parse(localStorage.getItem('toir-3d-modeli') || '[]') || []).find(m => m.id === id) || null; } catch (e) { return null; } }
 
 let toastT = 0;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3500); }
@@ -14,7 +17,8 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
 (async () => {
   let dev, tpl;
   try {
-    dev = await (await fetch(`js/model3d/pribory/${devId}.json`)).json();
+    dev = userId ? userModel(userId) : await (await fetch(`js/model3d/pribory/${devId}.json`)).json();
+    if (!dev) throw new Error('нет модели');
     tpl = await (await fetch(`js/model3d/shablony/${dev.template}.json`)).json();
   } catch (e) { $('#sub').textContent = 'Не удалось открыть описание прибора.'; return; }
   // справочник рядом? (в отдельной пробной странице его нет — тогда без кнопки «назад» и без перехода в поиск)
@@ -22,7 +26,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   if (!hasApp) $('#back').hidden = true;
 
   $('#ttl').textContent = dev.name;
-  $('#sub').textContent = `${dev.isa.split(' ')[0]} · шаблон «${tpl.name.split(',')[0].toLowerCase()}» · проба`;
+  $('#sub').textContent = `${dev.isa.split(' ')[0]} · шаблон «${tpl.name.split(',')[0].toLowerCase()}» · ${dev.user ? 'по документу' : 'проба'}`;
   document.title = `${dev.name} — 3D`;
 
   /* ---------- размеры: шаблон ← документ ← пользователь ---------- */
@@ -43,12 +47,33 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     const b = e.target.closest('button'); if (!b) return;
     const v = b.dataset.v;
     if (v === 'reset') { viewer.reset(); return; }
+    if (v === 'full') { setFull(!document.body.classList.contains('fs')); return; }
     look[v] = !look[v]; b.setAttribute('aria-pressed', look[v]);
     if (v === 'explode') viewer.setExplode(look[v]);
     if (v === 'cut') viewer.setCut(look[v]);
     if (v === 'xray') viewer.setXray(look[v]);
     if (v === 'labels') viewer.setLabels(look[v]);
   });
+
+  /* ---------- на весь экран: модель занимает экран, панели прячутся; «Назад» телефона или ✕ — выход ---------- */
+  const stage = $('#stage');
+  function setFull(on, fromHistory) {
+    if (on === document.body.classList.contains('fs')) return;
+    document.body.classList.toggle('fs', on);
+    document.querySelector('[data-v=full]').setAttribute('aria-pressed', on);
+    document.querySelector('[data-v=full]').setAttribute('aria-label', on ? 'Выйти из полного экрана' : 'На весь экран');
+    if (on) {
+      if (!fromHistory) history.pushState({ fs: 1 }, '');
+      try { const r = stage.requestFullscreen ? stage.requestFullscreen({ navigationUI: 'hide' }) : stage.webkitRequestFullscreen && stage.webkitRequestFullscreen(); if (r && r.catch) r.catch(() => {}); } catch (e) {}
+    } else {
+      try { if (document.fullscreenElement) document.exitFullscreen(); else if (document.webkitFullscreenElement) document.webkitExitFullscreen(); } catch (e) {}
+      if (!fromHistory && history.state && history.state.fs) history.back();
+    }
+    setTimeout(() => viewer.reset(), 60);
+  }
+  addEventListener('popstate', () => { if (document.body.classList.contains('fs')) setFull(false, true); });
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('fs')) setFull(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('fs')) setFull(false); });
 
   /* ---------- вкладки ---------- */
   function tab(name) {
@@ -68,7 +93,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   $('#srcDamp').textContent = s.damping.src + '. Ползунок до 10 с, в приборе до 60 с.';
   $('#srcAlarm').textContent = s.alarm.src + '.';
   $('#srcSupply').textContent = s.supply.src + '. Сопротивление и напряжение источника задаёте вы.';
-  $('#srcAll').innerHTML = `Прибор: ${esc(dev.name)}, ${esc(dev.maker)}. Документ: ${esc(dev.doc)}. Карточка: ${esc(dev.card)}.<br><br>${esc(dev.about)}<br><br>${esc(tpl.about)}<br><br>${esc(s.static.src)}.`;
+  $('#srcAll').innerHTML = `Прибор: ${esc(dev.name)}${dev.maker ? ', ' + esc(dev.maker) : ''}. Документ: ${esc(dev.doc)}.${dev.card ? ` Карточка: ${esc(dev.card)}.` : ''}<br><br>${esc(dev.about)}<br><br>${esc(tpl.about)}<br><br>${esc(s.static.src)}.`;
   $('#segAlarmSet').innerHTML = Object.entries(s.alarm.sets).map(([k, v]) => `<button type="button" data-v="${k}">${esc(v.name)} ${fmt(v.lo, 2)} / ${fmt(v.hi, 2)}</button>`).join('');
   function seg(id, key) {
     const el = $(id), paint = () => el.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === st[key]));
@@ -159,8 +184,8 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     $('#dimList').innerHTML = tpl.params.map(p => {
       const [cls, txt] = statusOf(p);
       if (p.text) return `<div class="dim3 text"><div class="n">${esc(p.name)}<br><span class="tag ${cls}">${esc(txt)}</span></div><input class="num" data-p="${p.id}" type="text" value="${esc(valueOf(p))}"></div>`;
-      return `<div class="dim3"><div class="s">${esc(p.sym)}</div><div class="n">${esc(p.name)}, ${p.unit}<br><span class="tag ${cls}">${esc(txt)}</span></div>
-        <input class="num" data-p="${p.id}" type="number" inputmode="decimal" min="${p.min}" max="${p.max}" step="1" value="${esc(valueOf(p))}"></div>`;
+      return `<div class="dim3"><div class="s">${esc(p.sym)}</div><div class="n">${esc(p.name)}${p.unit ? ', ' + p.unit : ''}<br><span class="tag ${cls}">${esc(txt)}</span></div>
+        <input class="num" data-p="${p.id}" type="number" inputmode="decimal" min="${p.min}" max="${p.max}" step="${p.step || 1}" value="${esc(valueOf(p))}"></div>`;
     }).join('');
   }
   renderDims();
@@ -183,7 +208,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.f) setFault(b.dataset.f, !st.faults.has(b.dataset.f));
     else if (b.dataset.q) {
-      if (!hasApp) { toast('Здесь справочника нет — откройте модель из приложения: Настройки → 3D-модели.'); return; }
+      if (!hasApp) { toast('Здесь справочника нет — откройте модель из приложения: кнопка 3D в меню.'); return; }
       location.href = `index.html?q=${encodeURIComponent(b.dataset.q)}&pribor=${encodeURIComponent(dev.device)}`;
     }
     else if (b.dataset.show) { picked = b.dataset.show; viewer.select(picked); renderPart(); tab('part'); }

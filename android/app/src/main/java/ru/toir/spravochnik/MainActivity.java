@@ -8,7 +8,10 @@ package ru.toir.spravochnik;
  *   потоки. Все запросы к этому адресу отдаются из assets/www (кладёт tools/apk-www.sh). pdf.js с cdnjs — из assets/pdfjs.
  * - /saf?u=<content-uri> — содержимое файла с телефона прямо с места: справочник читает его через fetch, копии нет.
  * - window.ToirAndroid — мост для страницы: выбрать файлы или папку (доступ остаётся после перезапуска), список файлов
- *   папки, сведения о файле, сохранить текст в файл. Ответы на выбор приходят в window.ToirNative._done(id, json).
+ *   папки, сведения о файле, сохранить текст в файл, отправить файл через меню телефона (shareText), скачать файл
+ *   по ссылке без ограничений браузера (download), файл, открытый в справочнике из другого приложения (incoming).
+ *   Ответы приходят в window.ToirNative._done(id, json); о новом входящем файле — window.ToirNative._incoming().
+ * - «Открыть с помощью» и «Поделиться» для .json: пакет обмена справочника (.toir.json) открывается и вливается.
  * - <input type=file>: выбор файла и снимок камерой (FileProvider, временная папка).
  * - «Назад» телефона — шаг назад в истории страницы (закрывает верхний экран справочника).
  * Файл: android/app/src/main/java/ru/toir/spravochnik/MainActivity.java
@@ -46,6 +49,10 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLDecoder;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -67,6 +74,7 @@ public class MainActivity extends Activity {
     String pendingText = null;        // текст, который сохраняется в выбранный файл
     ValueCallback<Uri[]> chooserCb = null;
     Uri cameraUri = null;
+    String incomingUri = null;        // файл из другого приложения, ждёт, пока страница его заберёт
 
     static final Map<String, String> MIME = new HashMap<>();
     static {
@@ -118,6 +126,27 @@ public class MainActivity extends Activity {
 
         if (state != null) web.restoreState(state);
         if (web.getUrl() == null) web.loadUrl(START);
+        takeIncoming(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (takeIncoming(intent) && web != null)
+            web.evaluateJavascript("window.ToirNative&&window.ToirNative._incoming&&window.ToirNative._incoming()", null);
+    }
+
+    // «Открыть с помощью» (VIEW) или «Поделиться» (SEND) — запомнить ссылку на файл
+    @SuppressWarnings("deprecation")
+    boolean takeIncoming(Intent i) {
+        if (i == null) return false;
+        Uri u = null;
+        if (Intent.ACTION_VIEW.equals(i.getAction())) u = i.getData();
+        else if (Intent.ACTION_SEND.equals(i.getAction())) { Object x = i.getParcelableExtra(Intent.EXTRA_STREAM); if (x instanceof Uri) u = (Uri) x; }
+        if (u == null) return false;
+        incomingUri = u.toString();
+        return true;
     }
 
     @Override
@@ -312,6 +341,75 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void releaseFolder(String uri) {
             try { getContentResolver().releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception e) { /* уже нет */ }
+        }
+
+        @JavascriptInterface
+        public String incoming() { String u = incomingUri; incomingUri = null; return u == null ? "" : u; }
+
+        // отправить текст файлом через меню «Поделиться»: Telegram, Nearby Share, почта, другой телефон
+        @JavascriptInterface
+        public void shareText(String cb, String name, String text) {
+            runOnUiThread(() -> {
+                try {
+                    File dir = new File(getCacheDir(), "share");
+                    if (!dir.exists() && !dir.mkdirs()) throw new IOException("нет папки");
+                    File f = new File(dir, name.replaceAll("[\\/:*?\"<>|]", "_"));
+                    try (OutputStream out = new FileOutputStream(f)) { out.write(text.getBytes(StandardCharsets.UTF_8)); }
+                    Uri u = FileProvider.getUriForFile(MainActivity.this, "ru.toir.spravochnik.files", f);
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType("application/json");
+                    i.putExtra(Intent.EXTRA_STREAM, u);
+                    i.putExtra(Intent.EXTRA_SUBJECT, name);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(i, "Отправить"));
+                    done(cb, "true");
+                } catch (Exception e) {
+                    done(cb, "false");
+                }
+            });
+        }
+
+        // скачать файл по ссылке во временную папку; страница читает его по /saf?u=… и добавляет в справочник
+        @JavascriptInterface
+        public void download(String cb, String url) {
+            new Thread(() -> {
+                HttpURLConnection c = null;
+                try {
+                    URL u = new URL(url);
+                    for (int hop = 0; hop < 6; hop++) {
+                        c = (HttpURLConnection) u.openConnection();
+                        c.setInstanceFollowRedirects(false);
+                        c.setConnectTimeout(15000); c.setReadTimeout(60000);
+                        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) ToirSpravochnik");
+                        int code = c.getResponseCode();
+                        if (code >= 300 && code < 400 && c.getHeaderField("Location") != null) { u = new URL(u, c.getHeaderField("Location")); c.disconnect(); continue; }
+                        if (code != 200) throw new IOException("сервер ответил " + code);
+                        break;
+                    }
+                    String name = null, cd = c.getHeaderField("Content-Disposition");
+                    if (cd != null) {
+                        java.util.regex.Matcher m = java.util.regex.Pattern.compile("filename\\*=(?:UTF-8'')?([^;]+)|filename=\"?([^\";]+)").matcher(cd);
+                        if (m.find()) name = URLDecoder.decode(m.group(1) != null ? m.group(1) : m.group(2), "UTF-8");
+                    }
+                    if (name == null || name.trim().isEmpty()) { String seg = Uri.parse(u.toString()).getLastPathSegment(); name = seg == null || seg.isEmpty() ? "файл" : seg; }
+                    name = name.replaceAll("[\\/:*?\"<>|]", "_");
+                    File dir = new File(getCacheDir(), "dl");
+                    if (!dir.exists() && !dir.mkdirs()) throw new IOException("нет папки");
+                    File f = new File(dir, name);
+                    long size = 0;
+                    try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(f)) {
+                        byte[] b = new byte[65536]; int n;
+                        while ((n = in.read(b)) > 0) { out.write(b, 0, n); size += n; if (size > 400L * 1024 * 1024) throw new IOException("файл больше 400 МБ"); }
+                    }
+                    String mime = c.getContentType();
+                    Uri fu = FileProvider.getUriForFile(MainActivity.this, "ru.toir.spravochnik.files", f);
+                    done(cb, new JSONObject().put("uri", fu.toString()).put("name", name).put("size", size).put("mime", mime == null ? "" : mime).toString());
+                } catch (Exception e) {
+                    try { done(cb, new JSONObject().put("error", String.valueOf(e.getMessage())).toString()); } catch (Exception x) { done(cb, null); }
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }).start();
         }
 
         @JavascriptInterface

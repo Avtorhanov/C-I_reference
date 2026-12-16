@@ -2,4 +2,7 @@
 <!-- снимки камерой: временная папка приложения, оттуда фото попадает в справочник -->
 <paths>
     <cache-path name="camera" path="camera/" />
+    <!-- пакет обмена для «Поделиться» и файлы, скачанные по ссылке -->
+    <cache-path name="share" path="share/" />
+    <cache-path name="dl" path="dl/" />
 </paths>
