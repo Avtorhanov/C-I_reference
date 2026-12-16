@@ -2,7 +2,9 @@
  * 3d.html?model=<id> — модель, созданная в справочнике по документу (localStorage «toir-3d-modeli», js/model3d/analiz.js).
  * Кнопка ⛶ — модель на весь экран (Fullscreen API, а где его нет, как на iPhone, — на весь экран окна); «Назад» выходит.
  * Вкладки: работа (сигнал и настройка), неисправности, размеры (спросить недостающее), деталь (поиск в справочнике).
- * Введённые размеры хранятся на телефоне: localStorage «toir-3d-<id прибора>». */
+ * Введённые размеры хранятся на телефоне: localStorage «toir-3d-<id прибора>».
+ * С 16.12: у шаблона поле sim — dp (датчик разности давлений, js/model3d/signal.js), uz, vihr, gaz (js/model3d/sim/);
+ * параметр с choice — выбор варианта (первичный элемент, вид сенсора), неисправность с when — только для своего варианта. */
 import { createViewer } from './viewer.js';
 import { createSim, defaults, checkRange, fmt } from './signal.js';
 
@@ -36,9 +38,13 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   const valueOf = p => mine[p.id] ?? dev.values[p.id]?.v ?? p.def;
   const statusOf = p => mine[p.id] !== undefined ? ['me', 'введено вами'] : dev.values[p.id] ? ['doc', 'из документа, ' + dev.values[p.id].src] : ['nv', 'не проверено · размер шаблона'];
   const allValues = () => Object.fromEntries(tpl.params.map(p => [p.id, valueOf(p)]));
+  let vals = allValues();
+  const numVals = () => Object.fromEntries(Object.entries(vals).filter(([, v]) => typeof v === 'number' || /^-?[\d.]+$/.test(String(v))).map(([k, v]) => [k, Number(v)]));
+  const holds = expr => { if (!expr) return true; try { const nv = numVals(); return !!new Function(...Object.keys(nv), `return (${expr});`)(...Object.values(nv)); } catch (e) { return true; } };
+  const generic = !!tpl.sim && tpl.sim !== 'dp';
 
   const viewer = createViewer({ canvas: $('#cv'), labels: $('#labels') });
-  viewer.build(tpl, allValues());
+  viewer.build(tpl, vals);
   window.toir3d = viewer;   // для проверки в Playwright: toir3d.triangles
 
   /* ---------- вид ---------- */
@@ -83,6 +89,29 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   document.querySelector('.tabs3').addEventListener('click', e => { const b = e.target.closest('button'); if (b) tab(b.dataset.tab); });
 
   /* ---------- работа ---------- */
+  let st, work = null;
+  const srcAllHtml = `Прибор: ${esc(dev.name)}${dev.maker ? ', ' + esc(dev.maker) : ''}. Документ: ${esc(dev.doc)}.${dev.card ? ` Карточка: ${esc(dev.card)}.` : ''}<br><br>${esc(dev.about)}<br><br>${esc(tpl.about)}`;
+  if (generic) {
+    $('#workDP').hidden = true; $('#workGen').hidden = false;
+    const { createWork } = await import('./sim/paneli.js');
+    work = createWork({ dev, tpl, el: $('#workGen'), esc });
+    st = work.st;
+    $('#srcAll').innerHTML = srcAllHtml;
+    let uiT = 0, prev = performance.now();
+    const tickG = now => {
+      requestAnimationFrame(tickG);
+      const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
+      const r = work.step(dt, numVals());
+      viewer.setSim(Object.assign(work.view(r), { lcd: work.lcd(r) }));
+      if (now - uiT < 100) return; uiT = now;
+      const ro = work.readout(r);
+      $('#roI').textContent = ro.main; $('#roS').textContent = ro.sub;
+      $('#readout').classList.toggle('alarm', !!ro.alarm); $('#readout').classList.toggle('warn', !!ro.warn);
+      work.render(r);
+    };
+    requestAnimationFrame(tickG);
+  } else st = setupDP();
+  function setupDP() {
   const s = dev.signal, st = defaults(dev), sim = createSim(dev);
   $('#dp').max = (s.url.v * 1.15).toFixed(1); $('#dp').value = st.dp;
   $('#lrv').value = st.lrv; $('#urv').value = st.urv;
@@ -93,7 +122,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   $('#srcDamp').textContent = s.damping.src + '. Ползунок до 10 с, в приборе до 60 с.';
   $('#srcAlarm').textContent = s.alarm.src + '.';
   $('#srcSupply').textContent = s.supply.src + '. Сопротивление и напряжение источника задаёте вы.';
-  $('#srcAll').innerHTML = `Прибор: ${esc(dev.name)}${dev.maker ? ', ' + esc(dev.maker) : ''}. Документ: ${esc(dev.doc)}.${dev.card ? ` Карточка: ${esc(dev.card)}.` : ''}<br><br>${esc(dev.about)}<br><br>${esc(tpl.about)}<br><br>${esc(s.static.src)}.`;
+  $('#srcAll').innerHTML = `${srcAllHtml}<br><br>${esc(s.static.src)}.`;
   $('#segAlarmSet').innerHTML = Object.entries(s.alarm.sets).map(([k, v]) => `<button type="button" data-v="${k}">${esc(v.name)} ${fmt(v.lo, 2)} / ${fmt(v.hi, 2)}</button>`).join('');
   function seg(id, key) {
     const el = $(id), paint = () => el.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === st[key]));
@@ -140,11 +169,13 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     if ($('#notes').innerHTML !== html) $('#notes').innerHTML = html;
   }
   requestAnimationFrame(tick);
+  return st;
+  }
 
   /* ---------- неисправности ---------- */
   function setFault(id, on) {
     if (on) st.faults.add(id); else st.faults.delete(id);
-    const parts = []; for (const f of tpl.faults) if (st.faults.has(f.id)) parts.push(...f.parts);
+    const parts = []; for (const f of tpl.faults) if (st.faults.has(f.id) && holds(f.when)) parts.push(...f.parts);
     viewer.setFaultParts(parts);
     renderFaults(); if (!$('#tab-part').hidden) renderPart();
   }
@@ -159,7 +190,10 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
       <p>${esc(f.what)}</p><p><b style="color:var(--lbl);font-size:12.5px">Что проверить:</b> ${esc(f.check)}</p><div>${faultSrc(f)}</div>
       <div class="row">${searchBtn(f.search)}<button type="button" data-show="${f.parts[0]}">Показать деталь</button></div></div>`;
   }
-  function renderFaults() { $('#faultList').innerHTML = tpl.faults.map(faultCard).join(''); }
+  function renderFaults() {
+    for (const f of tpl.faults) if (!holds(f.when)) st.faults.delete(f.id);   // неисправность чужого варианта (другой сенсор) снимается
+    $('#faultList').innerHTML = tpl.faults.filter(f => holds(f.when)).map(faultCard).join('');
+  }
   renderFaults();
   $('#faultsOff').addEventListener('click', () => { st.faults.clear(); setFault('', false); });
 
@@ -168,11 +202,11 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   function renderPart() {
     const p = picked && viewer.info(picked);
     if (!p) { $('#partBox').innerHTML = '<p class="empty">Коснитесь детали на модели или подписи.</p>'; return; }
-    const faults = tpl.faults.filter(f => f.parts.includes(p.id));
+    const faults = tpl.faults.filter(f => f.parts.includes(p.id) && holds(f.when));
     const dims = tpl.params.filter(x => x.parts.includes(p.id));
     $('#partBox').innerHTML = `<section class="panel"><h2>Деталь</h2><b style="font-size:18px">${esc(p.name)}</b><p style="margin:8px 0 12px;color:var(--sub);font-size:14px;line-height:1.45">${esc(p.info)}</p>
       ${p.search ? `<button type="button" class="primary wide" data-q="${esc(p.search)}">Найти в справочнике</button><p class="src">Вопрос «${esc(p.search)}» по прибору ${esc(dev.device)}.</p>` : ''}</section>
-      ${dims.length ? `<section class="panel"><h2>Размеры</h2>${dims.map(d => `<div class="meta" style="padding:4px 0"><span>${esc(d.sym ? d.sym + ' — ' : '')}${esc(d.name)}</span><b class="mono">${esc(valueOf(d))}${d.unit ? ' ' + d.unit : ''}</b></div><span class="tag ${statusOf(d)[0]}">${esc(statusOf(d)[1])}</span>`).join('')}
+      ${dims.length ? `<section class="panel"><h2>Размеры</h2>${dims.map(d => `<div class="meta" style="padding:4px 0"><span>${esc(d.sym ? d.sym + ' — ' : '')}${esc(d.name)}</span><b class="mono">${esc(choiceName(d))}${d.unit && !d.choice ? ' ' + d.unit : ''}</b></div><span class="tag ${statusOf(d)[0]}">${esc(statusOf(d)[1])}</span>`).join('')}
         <button type="button" class="wide" style="margin-top:10px" data-tab="dims">Изменить размеры</button></section>` : ''}
       ${faults.length ? `<h2 class="cap" style="margin:4px 2px 8px">Неисправности на этой детали</h2>${faults.map(faultCard).join('')}` : ''}`;
   }
@@ -180,9 +214,11 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
 
   /* ---------- размеры ---------- */
   $('#dimsAbout').textContent = dev.about;
+  function choiceName(p) { if (!p.choice) return valueOf(p); const c = p.choice.find(x => x[0] === Number(valueOf(p))); return c ? c[1] : valueOf(p); }
   function renderDims() {
     $('#dimList').innerHTML = tpl.params.map(p => {
       const [cls, txt] = statusOf(p);
+      if (p.choice) return `<div class="dim3 text"><div class="n"><b>${esc(p.name)}</b><br><span class="tag ${cls === 'nv' ? 'me' : cls}">${cls === 'nv' ? 'по умолчанию · выберите' : esc(txt)}</span></div><select class="num" data-p="${p.id}">${p.choice.map(([v, n]) => `<option value="${v}"${Number(valueOf(p)) === v ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`;
       if (p.text) return `<div class="dim3 text"><div class="n">${esc(p.name)}<br><span class="tag ${cls}">${esc(txt)}</span></div><input class="num" data-p="${p.id}" type="text" value="${esc(valueOf(p))}"></div>`;
       return `<div class="dim3"><div class="s">${esc(p.sym)}</div><div class="n">${esc(p.name)}${p.unit ? ', ' + p.unit : ''}<br><span class="tag ${cls}">${esc(txt)}</span></div>
         <input class="num" data-p="${p.id}" type="number" inputmode="decimal" min="${p.min}" max="${p.max}" step="${p.step || 1}" value="${esc(valueOf(p))}"></div>`;
@@ -194,14 +230,19 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   $('#dimList').addEventListener('focusout', () => viewer.focus([]));
   $('#dimList').addEventListener('change', e => {
     const p = tpl.params.find(x => x.id === e.target.dataset.p); if (!p) return;
-    if (p.text) { mine[p.id] = e.target.value.trim(); saveMine(); renderDims(); return; }
+    if (p.text) { mine[p.id] = e.target.value.trim(); saveMine(); vals = allValues(); renderDims(); return; }
+    if (p.choice) {
+      mine[p.id] = Number(e.target.value); saveMine(); vals = allValues();
+      viewer.build(tpl, vals); renderFaults(); setFault('', false); viewer.focus(p.parts); renderDims();
+      toast(`${p.name}: ${choiceName(p)}.`); return;
+    }
     let v = num(e.target.value);
     if (!isFinite(v)) { toast('Нужно число.'); e.target.value = valueOf(p); return; }
-    if (v < p.min || v > p.max) { v = Math.min(p.max, Math.max(p.min, v)); toast(`Для шаблона ${p.sym}: от ${p.min} до ${p.max} ${p.unit}.`); }
-    mine[p.id] = v; saveMine();
-    clearTimeout(rebuildT); rebuildT = setTimeout(() => { viewer.build(tpl, allValues()); viewer.setFaultParts([...st.faults].flatMap(id => tpl.faults.find(f => f.id === id)?.parts || [])); viewer.focus(p.parts); renderDims(); }, 150);
+    if (v < p.min || v > p.max) { v = Math.min(p.max, Math.max(p.min, v)); toast(`Для шаблона ${p.sym}: от ${p.min} до ${p.max}${p.unit ? ' ' + p.unit : ''}.`); }
+    mine[p.id] = v; saveMine(); vals = allValues();
+    clearTimeout(rebuildT); rebuildT = setTimeout(() => { viewer.build(tpl, vals); viewer.setFaultParts([...st.faults].flatMap(id => tpl.faults.find(f => f.id === id)?.parts || [])); viewer.focus(p.parts); renderDims(); }, 150);
   });
-  $('#dimsReset').addEventListener('click', () => { mine = {}; saveMine(); viewer.build(tpl, allValues()); renderDims(); toast('Размеры шаблона по умолчанию — не проверено.'); });
+  $('#dimsReset').addEventListener('click', () => { mine = {}; saveMine(); vals = allValues(); viewer.build(tpl, vals); renderFaults(); renderDims(); toast('Размеры шаблона по умолчанию — не проверено.'); });
 
   /* ---------- общие кнопки: поиск, показать деталь, переключатели ---------- */
   document.addEventListener('click', e => {

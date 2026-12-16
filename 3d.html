@@ -77,6 +77,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .dim3 .n{font-size:13.5px;line-height:1.3}
 .dim3 .num{min-height:40px;padding:6px 8px;font-size:15px}
 .dim3.text{grid-template-columns:1fr 1.1fr}
+select.num{appearance:none;-webkit-appearance:none;padding-right:26px;background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);background-position:calc(100% - 14px) 50%,calc(100% - 9px) 50%;background-size:5px 5px;background-repeat:no-repeat;font-size:14px}
 details.panel summary{cursor:pointer;color:var(--dim);font-size:11px;font-weight:750;letter-spacing:.09em;text-transform:uppercase;list-style:none;min-height:24px}
 details.panel summary::after{content:" ▾"}
 details.panel[open] summary{margin-bottom:10px}
@@ -114,6 +115,7 @@ details.panel[open] summary{margin-bottom:10px}
 
 <main class="pane">
   <section id="tab-work">
+   <div id="workDP">
     <div class="f"><label for="dp">Перепад на сужающем устройстве <span id="dpV"></span></label><input type="range" id="dp" min="0" step="0.1"></div>
     <div class="kv">
       <div><small>На датчике</small><b id="kSensed">—</b></div>
@@ -144,6 +146,8 @@ details.panel[open] summary{margin-bottom:10px}
       <div class="f"><label for="R">Сопротивление контура <span id="RV"></span></label><input type="range" id="R" min="0" max="1500" step="10"></div>
       <p class="src" id="srcSupply"></p>
     </details>
+   </div>
+   <div id="workGen" hidden></div>
     <details class="panel"><summary>Откуда данные</summary><p class="src" id="srcAll"></p></details>
   </section>
 

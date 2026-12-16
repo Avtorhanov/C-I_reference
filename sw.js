@@ -17,8 +17,10 @@
  *           поиск по ссылке index.html?q=…&pribor=….
  * toir-v13: меню из кнопок (ссылка, поиск, A−/A+, 3D, отправить, настройки), светлая тема, справка, обмен пакетом .toir.json,
  *           3D-модель по документу (js/model3d/analiz.js), полный экран в 3D, диафрагма с вырезом, новая иконка.
+ * toir-v14: 3D-принцип по любому документу: ультразвуковой и вихревой расходомеры, газоанализатор (js/model3d/sim/),
+ *           выбор вида вручную; у перепадчика — первичный элемент по документации Rosemount (405P, 405C, Annubar).
  */
-var VERSION = 'toir-v13';
+var VERSION = 'toir-v14';
 var OCR_CACHE = 'toir-ocr-1';   // модели — в своём кэше: при обновлении приложения 40 МБ не скачиваются заново
 var SHELL = [
   './',
@@ -37,6 +39,11 @@ var SHELL = [
   'js/model3d/stend.js',
   'js/model3d/analiz.js',
   'js/model3d/shablony/pdt-koplanarnyj.json',
+  'js/model3d/shablony/rashodomer-uz.json',
+  'js/model3d/shablony/rashodomer-vihr.json',
+  'js/model3d/shablony/gazoanalizator.json',
+  'js/model3d/sim/raschet.js',
+  'js/model3d/sim/paneli.js',
   'js/model3d/pribory/rosemount-3051cd.json',
   'js/vendor/three/three.module.min.js',
   'js/vendor/three/OrbitControls.js',
