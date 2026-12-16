@@ -313,7 +313,8 @@
       const part = list.filter(d => kindOf(d) === k).sort((a, b) => ru(a.name, b.name)); if (!part.length) continue;
       html += `<div class="group-h"><span>${l}</span><span class="mono">${part.length}</span></div><div class="list">${part.map(d => itemHtml(d)).join('')}</div>`;
     }
-    const a3 = M3 ? list.map(d => d.kind !== 'note' && M3.analyze(d)).find(a => a && a.ok) : null;
+    // 3D: документ прибора, вид которого узнан, а если не узнан ни у одного — выбор вида по первому документу
+    const ds3 = M3 ? list.filter(d => d.kind !== 'note') : [], a3 = ds3.map(d => M3.analyze(d)).find(a => a && a.ok) || (ds3[0] ? M3.analyze(ds3[0]) : null);
     html += `<div class="row" style="margin-top:16px"><button type="button" class="primary" id="devAdd">+ Добавить к прибору</button>${a3 ? `<button type="button" id="dev3d">${IC.d3}3D-модель</button>` : ''}</div>`;
     $('#devItems').innerHTML = html;
     if (a3) $('#dev3d').onclick = () => open3dFor(a3);
@@ -332,7 +333,7 @@
     const note = d.kind === 'note', pend = B.hasOcr && B.ocrPending(d) && !B.inQueue(d.id), a3 = !note && M3 ? M3.analyze(d) : null;
     openSheet(`<h3>${esc(d.name)}</h3><p class="sub">${metaOf(d, { dev: true, sec: true })}${pillsOf(d, { sec: true })}</p><div class="acts grid">
       ${act('open', IC.open, 'Открыть', '', 'primary')}${note ? act('edit', IC.edit, 'Изменить') : act('find', IC.q, 'Искать в нём')}
-      ${a3 && a3.ok ? act('3d', IC.d3, M3.store.byDoc(d.id) ? 'Открыть 3D-модель' : 'Создать 3D-модель', 'по данным документа', 'wide') : ''}
+      ${a3 ? (M3.store.byDoc(d.id) ? act('3d', IC.d3, 'Открыть 3D-модель', M3.store.byDoc(d.id).name, 'wide') : a3.ok ? act('3d', IC.d3, 'Создать 3D-принцип', `${a3.kind.toLowerCase()} — по данным документа`, 'wide') : act('3d', IC.d3, 'Создать 3D-принцип', 'вид прибора не узнан — выбрать', 'wide')) : ''}
       ${act('move', IC.move, 'Раздел и прибор', [d.section || 'без раздела', d.device || 'без прибора'].join(' · '), 'wide')}
       ${note ? '' : act('ren', IC.edit, 'Переименовать', '', 'wide')}${pend ? act('ocr', IC.ocr, 'Распознать', 'сканы и картинки, в фоне', 'wide') : ''}
       ${d.src && B.native ? act('relink', IC.doc, 'Указать файл заново', d.missing ? 'файл переместили или переименовали' : d.src.path ? d.src.path + '/' + d.src.name : d.src.name, 'wide') : ''}
@@ -1100,9 +1101,10 @@
       <h4>Искать в одном документе</h4><p><b>«⋯» → «Искать в нём»</b> или лупа в просмотре документа: открывается строка поиска, сверху — документ, ниже — его содержание. Нажмите раздел — откроется его страница, или пишите вопрос.</p>
       <h4>Если не нашлось</h4><p>Спросите другими словами или добавьте синоним в словарь (Настройки): «вольтаж = напряжение = V».</p>`],
     ['3D', `<p class="help-lead">Модель прибора строится на телефоне без сети и без ИИ — по шаблону формы и числам из документа.</p>
-      <h4>Когда модель можно создать</h4><p>Когда документ подходит к шаблону (пока — датчик разности давлений) и в тексте есть верхний предел измерений. Остальное — питание, аварийные токи, демпфирование, присоединения — берётся из текста со страницами, если найдено, иначе остаётся значением шаблона с пометкой <b>«не проверено»</b>.</p>
-      <h4>Где</h4><p>Кнопка <b>3D</b> в меню — готовые модели и документы, по которым модель можно создать. Ещё — «⋯» у документа и кнопка «3D-модель» в карточке прибора.</p>
-      <h4>В модели</h4><p>Вращение пальцем, щипок — масштаб, <b>⛶</b> — на весь экран. Разнести, разрез, рентген, подписи; ползунок перепада → ток; неисправности на деталях; касание детали — найти её в справочнике.</p>`],
+      <h4>Виды приборов</h4><p>Датчик разности давлений с сужающим устройством (диафрагма, стабилизирующая диафрагма или Annubar), ультразвуковой расходомер, вихревой расходомер, стационарный газоанализатор (ИК, термокаталитический, электрохимический, ФИД).</p>
+      <h4>По любому документу</h4><p>«⋯» у документа → <b>«Создать 3D-принцип»</b>. Вид прибора узнаётся по тексту; если не узнан — выберите сами. Числа (диапазоны, пороги, токи, время установления, сообщения прибора) берутся из текста со страницами; чего нет — значение шаблона с пометкой <b>«не проверено»</b>. Размеры — шаблона, свои вводите во вкладке «Размеры».</p>
+      <h4>Где</h4><p>Кнопка <b>3D</b> в меню — готовые модели и все документы. Ещё — «⋯» у документа и кнопка «3D-модель» в карточке прибора.</p>
+      <h4>В модели</h4><p>Вращение пальцем, щипок — масштаб, <b>⛶</b> — на весь экран. Разнести, разрез, рентген, подписи; ползунок (перепад, скорость потока, концентрация) → ток и показания; неисправности на деталях; касание детали — найти её в справочнике.</p>`],
     ['Обмен', `<h4>Отправить</h4><p>Кнопка <b>Отправить</b> собирает файл <b>.toir.json</b>: заметки и неисправности, разделы, словарь, 3D-модели и, по желанию, текст документов и сами файлы. Дальше — меню телефона: другой телефон, Telegram, почта.</p>
       <h4>Принять</h4><p>Такой файл открывает только справочник: «Отправить» → «Принять файл», «+» → «Файлы» или «Открыть с помощью → ТОиР» в APK.</p>
       <h4>Ничего не стирается</h4><p>Новое добавляется. Если запись уже есть — остаётся более свежая правка. Разделы, словарь и модели дописываются.</p>`]
@@ -1206,29 +1208,58 @@
   /* ---------- 3D-модели: готовые и по документам ---------- */
   function models3d() { return [...M3.BUILTIN, ...M3.store.list()]; }
   const open3dModel = m => { location.href = m.builtin ? `3d.html?pribor=${encodeURIComponent(m.id)}` : `3d.html?model=${encodeURIComponent(m.id)}`; };
-  // по документу: модель уже есть — открыть, нет — создать и открыть
+  // по документу: модель уже есть — открыть, нет — создать и открыть; вид не узнан — выбрать вручную
   function open3dFor(a) {
-    if (!a || !a.ok) { toast(a ? 'Для 3D не хватает данных: ' + a.why + '.' : 'Для 3D не хватает данных.', 'warn'); return; }
-    let m = M3.store.byDoc(a.doc.id);
-    if (!m) { m = M3.buildModel(a); if (!M3.store.add(m)) { toast('Сохранить модель не получилось — хранилище переполнено.', 'err'); return; } }
+    if (!a) { toast('Для заметок 3D-модель не строится.', 'warn'); return; }
+    const have = M3.store.byDoc(a.doc.id);
+    if (have) { open3dModel(have); return; }
+    if (!a.ok) { pickKind3d(a.doc); return; }
+    make3d(a);
+  }
+  function make3d(a) {
+    const m = M3.buildModel(a);
+    if (!M3.store.add(m)) { toast('Сохранить модель не получилось — хранилище переполнено.', 'err'); return; }
     open3dModel(m);
   }
+  // выбор вида прибора: шаблоны формы. Модель того же документа другого вида заменяется.
+  function pickKind3d(d) {
+    const a = M3.analyze(d), have = M3.store.byDoc(d.id), cur = have ? have.template : a && a.ok ? a.template : '';
+    openSheet(`<h3>Вид прибора для 3D</h3><p class="sub">«${esc(d.name)}» — ${a && a.ok ? `по тексту похоже на «${esc(a.kind.toLowerCase())}»` : esc(a ? a.why : '')}. Модель строится по шаблону формы, числа — из документа со страницами, чего в нём нет — «не проверено».</p>
+      <div class="m3">${M3.TEMPLATES.map(t => `<div class="item" role="button" tabindex="0" data-tpl="${esc(t.id)}"><span class="badge d3">${IC.d3}</span><span class="tx"><b>${esc(t.kind)}</b><span class="m">${esc(KIND3D[t.id] || '')}${t.id === cur ? ' · сейчас' : ''}</span></span>${IC.chev}</div>`).join('')}</div>
+      <p class="fhint" style="margin-top:10px">Нет нужного вида — шаблоны формы добавляются в js/model3d/shablony.</p>`, sh => {
+      sh.addEventListener('click', e => {
+        const r = e.target.closest('[data-tpl]'); if (!r) return;
+        const id = r.dataset.tpl, old = M3.store.byDoc(d.id);
+        if (old && old.template === id) { closeThen(() => open3dModel(old)); return; }
+        const b = M3.analyze(d, id); if (!b || !b.ok) { toast('Не получилось построить модель.', 'err'); return; }
+        if (old) M3.store.remove(old.id);
+        closeThen(() => make3d(b));
+      });
+    });
+  }
+  const KIND3D = {
+    'pdt-koplanarnyj': 'перепад → ток 4–20 мА; сужающее устройство: диафрагма, стабилизирующая, Annubar',
+    'rashodomer-uz': 'лучи между датчиками, разность времени по потоку и против',
+    'rashodomer-vihr': 'тело обтекания, вихревая дорожка, частота → расход',
+    'gazoanalizator': 'диффузия газа к сенсору: ИК, термокаталитический, электрохимический, ФИД'
+  };
   function analyzeAll() {
-    const ok = [], weak = [], none = [];
-    for (const d of docs.values()) { if (d.kind === 'note') continue; const a = M3.analyze(d); if (!a) continue; (a.ok ? ok : a.template ? weak : none).push(a); }
-    return { ok, weak, none };
+    const ok = [], none = [];
+    for (const d of docs.values()) { if (d.kind === 'note') continue; const a = M3.analyze(d); if (!a) continue; (a.ok ? ok : none).push(a); }
+    return { ok, none };
   }
   function sheet3d() {
     if (!M3) { toast('Модуль 3D не загрузился.', 'err'); return; }
     const ms = models3d(), an = analyzeAll();
-    const row = m => `<div class="item" role="button" tabindex="0" data-m="${esc(m.id)}"><span class="badge d3">${IC.d3}</span><span class="tx"><b>${esc(m.name)}</b><span class="m">${m.builtin ? `${esc(m.kind)} · встроенная` : `по документу «${esc(m.doc)}»`}</span></span>${m.builtin ? IC.chev : `<button type="button" class="more" data-mdel="${esc(m.id)}" aria-label="Удалить модель ${esc(m.name)}">${IC.del}</button>`}</div>`;
-    const cand = a => { const have = M3.store.byDoc(a.doc.id), f = M3.summary(a); return `<div class="cand${a.ok ? '' : ' no'}"><b>${esc(a.doc.name)}</b><div class="why">${a.ok ? `${esc(a.kind)} · из документа: ${f.map(x => `<span class="pill ok">${esc(x)}</span>`).join('')}` : esc(a.why)}</div>${a.ok ? `<div class="row"><button type="button" class="${have ? '' : 'primary'}" data-mk="${esc(a.doc.id)}">${IC.d3}${have ? 'Открыть модель' : 'Создать 3D-модель'}</button></div>` : ''}</div>`; };
+    const row = m => `<div class="item" role="button" tabindex="0" data-m="${esc(m.id)}"><span class="badge d3">${IC.d3}</span><span class="tx"><b>${esc(m.name)}</b><span class="m">${m.builtin ? `${esc(m.kind)} · встроенная` : `${esc((M3.tplById(m.template) || {}).short || '')} · по документу «${esc(m.doc)}»`}</span></span>${m.builtin ? IC.chev : `<button type="button" class="more" data-mdel="${esc(m.id)}" aria-label="Удалить модель ${esc(m.name)}">${IC.del}</button>`}</div>`;
+    const cand = a => { const have = M3.store.byDoc(a.doc.id), f = M3.summary(a); return `<div class="cand"><b>${esc(a.doc.name)}</b><div class="why">${esc(a.kind)}${f.length ? ' · из документа: ' + f.map(x => `<span class="pill ok">${esc(x)}</span>`).join('') : ' · чисел в тексте не нашлось — значения шаблона «не проверено»'}</div><div class="row"><button type="button" class="${have ? '' : 'primary'}" data-mk="${esc(a.doc.id)}">${IC.d3}${have ? 'Открыть модель' : 'Создать 3D-принцип'}</button><button type="button" data-kind="${esc(a.doc.id)}">Другой вид</button></div></div>`; };
+    const noneRow = a => `<div class="cand no"><b>${esc(a.doc.name)}</b><div class="why">${esc(a.why)}</div><div class="row"><button type="button" data-kind="${esc(a.doc.id)}">${IC.d3}${M3.store.byDoc(a.doc.id) ? 'Вид модели' : 'Выбрать вид'}</button>${M3.store.byDoc(a.doc.id) ? `<button type="button" data-mk="${esc(a.doc.id)}">Открыть модель</button>` : ''}</div></div>`;
     openSheet(`<h3>3D-модели</h3><p class="sub">Модель строится на телефоне без сети — по шаблону формы и числам из документа. Чего нет в документе, помечено «не проверено».</p>
       <p class="cap" style="margin:6px 2px">Готовые</p><div class="m3">${ms.map(row).join('')}</div>
       <p class="cap" style="margin:14px 2px 6px">Создать по документу</p>
-      ${an.ok.length ? an.ok.map(cand).join('') : `<div class="nothing">${docs.size ? 'В библиотеке нет документа, по которому хватает данных: нужен документ на датчик разности давлений с верхним пределом измерений в тексте (паспорт, руководство, лист данных).' : 'Библиотека пуста — добавьте паспорт или руководство прибора кнопкой «+».'}</div>`}
-      ${an.weak.length ? `<details class="more" style="margin-top:10px"><summary><span><small>Мало данных · ${an.weak.length}</small>Тип подходит, чисел не хватает</span></summary>${an.weak.map(cand).join('')}</details>` : ''}
-      ${an.none.length ? `<p class="fhint" style="margin-top:10px">Ещё ${an.none.length} ${plural(an.none.length, 'документ', 'документа', 'документов')} без шаблона формы — пока есть шаблон только для датчика разности давлений.</p>` : ''}`, sh => {
+      ${an.ok.length ? an.ok.map(cand).join('') : `<div class="nothing">${docs.size ? 'Вид прибора по тексту не узнан ни у одного документа — выберите его вручную ниже.' : 'Библиотека пуста — добавьте паспорт или руководство прибора кнопкой «+».'}</div>`}
+      ${an.none.length ? `<details class="more" style="margin-top:10px"${an.ok.length ? '' : ' open'}><summary><span><small>Вид не узнан · ${an.none.length}</small>Выбрать вид прибора вручную</span></summary>${an.none.map(noneRow).join('')}</details>` : ''}
+      <p class="fhint" style="margin-top:10px">Виды: ${M3.TEMPLATES.map(t => esc(t.kind.toLowerCase())).join('; ')}.</p>`, sh => {
       sh.addEventListener('click', e => {
         const del = e.target.closest('[data-mdel]');
         if (del) {
@@ -1236,6 +1267,7 @@
           if (!del.classList.contains('arm')) { del.classList.add('arm', 'danger'); del.setAttribute('aria-label', 'Точно удалить?'); toast('Нажмите ещё раз — модель удалится (документ останется).', 'warn'); return; }
           M3.store.remove(del.dataset.mdel); toast('Модель удалена.', 'ok'); sheet3d(); return;
         }
+        const kd = e.target.closest('[data-kind]'); if (kd) { const d = docs.get(kd.dataset.kind); if (d) pickKind3d(d); return; }
         const mk = e.target.closest('[data-mk]'); if (mk) { open3dFor(M3.analyze(docs.get(mk.dataset.mk))); return; }
         const r = e.target.closest('[data-m]'); if (r) { const m = models3d().find(x => x.id === r.dataset.m); if (m) open3dModel(m); }
       });
