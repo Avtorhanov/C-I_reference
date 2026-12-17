@@ -1,11 +1,23 @@
 /* 3D-просмотр прибора по шаблону формы (js/model3d/shablony/*.json).
- * Шаблон — данные: параметры с размерами, детали из простых тел (цилиндр, коробка, труба по точкам, мембрана,
- * гофрированная мембрана, болт, вентиль, диафрагма с отверстием), смещения для разнесённого вида. Деталь с «cutaway» всегда
- * показана с вырезом (передняя половина снята) — так видно сужение потока в диафрагме и отборы давления. Размеры в шаблоне — выражения
- * от параметров («B + 34», «Hf + Hm/2»). Код здесь общий для всех шаблонов; под прибор пишется только JSON.
- * С 16.12: деталь с «when» строится только при выполнении условия (варианты: первичный элемент, вид сенсора);
- * пластина с отверстиями (plate), призма (prism), шар (sphere), цилиндр по направлению (dir), болты по окружности (atAxes yz);
- * анимации: поток (через одно или несколько отверстий, вокруг осредняющей трубки, вихревая дорожка Кармана),
+ * Шаблон — данные: параметры с размерами, детали из простых тел, смещения для разнесённого вида. Размеры в шаблоне —
+ * выражения от параметров («B + 34», «Hf + Hm/2»). Код здесь общий для всех шаблонов; под прибор пишется только JSON.
+ * Детали: цилиндр (cyl), кольцо (ring), коробка (box), коробка со скруглёнными рёбрами (rbox), тело вращения по профилю
+ * (lathe), фланец с отверстиями под болты и уплотнительной поверхностью (flange), шпильки с гайками по окружности (studs),
+ * кабельный ввод (gland), табличка с надписью (tag), стрелка направления потока (arrow), труба по точкам (tube), мембрана
+ * плоская (disk) и гофрированная (corr), болт, вентиль, диафрагма с отверстием (orifice), пластина с отверстиями (plate),
+ * призма (prism), шар (sphere).
+ * Сборка:
+ *  - «when» — деталь строится при выполнении условия (варианты конструкции: исполнение, вид сенсора, число лучей);
+ *  - «repeat» — деталь повторяется столько раз, сколько даёт выражение (число лучей, болтов, кабельных вводов из
+ *    документа); номер повтора — переменная k; boff(k, n, zc) — смещение k-го луча из n от оси (доля радиуса);
+ *  - «cutaway» — передняя половина детали снята всегда; «window» — снят только участок спереди |x| < window
+ *    (окно в корпусе: фланцы целые, внутри видно лучи и поток);
+ *  - «rot» — поворот детали, градусы [x, y, z];
+ *  - «explode» — смещение в разнесённом виде; у детали без него смещение считается само: от центра сборки
+ *    к центру детали (крышки уходят вперёд, сенсор вниз, фланцы в стороны). «autoExplode»: false в шаблоне — выключить;
+ *  - «paint» в шаблоне — параметр цвета корпуса (берётся по картинке документа, см. js/biblioteka.js docPictures);
+ *  - build(tpl, values, { names }) — names: деталь → { name, src } из рисунков документа (подписи и сведения по документу).
+ * Анимации: поток (через одно или несколько отверстий, вокруг осредняющей трубки, вихревая дорожка Кармана),
  * ультразвуковые импульсы по лучам (beam), газ снаружи и внутри сенсора (gas), ИК-луч (ray), нагрев элемента (glow).
  * Приёмы просмотра (разнесённый вид, разрез, рентген, подписи) — по мотивам machine-skill (MIT, AirsupHQ),
  * код свой. three.js r170 лежит в js/vendor/three — без сети. */
@@ -15,16 +27,19 @@ import { OrbitControls } from '../vendor/three/OrbitControls.js';
 const MATS = {
   steel:    { color: 0xa9b4c2, metalness: 0.55, roughness: 0.38 },
   steelHi:  { color: 0xd8e0ea, metalness: 0.7,  roughness: 0.25 },
+  cast:     { color: 0xb8c0c9, metalness: 0.45, roughness: 0.55 },
   pipe:     { color: 0x6f7c8c, metalness: 0.45, roughness: 0.5 },
   paint:    { color: 0x3d6fa8, metalness: 0.2,  roughness: 0.45 },
   handle:   { color: 0x2b3440, metalness: 0.3,  roughness: 0.5 },
   handleEq: { color: 0xd9a33a, metalness: 0.3,  roughness: 0.45 },
   black:    { color: 0x1d232b, metalness: 0.1,  roughness: 0.7 },
+  rubber:   { color: 0x15191e, metalness: 0,    roughness: 0.9 },
   plastic:  { color: 0x2f3946, metalness: 0.05, roughness: 0.65 },
   brass:    { color: 0xc9a24a, metalness: 0.8,  roughness: 0.3 },
   pcb:      { color: 0x1f6b45, metalness: 0.1,  roughness: 0.6 },
   lcd:      { color: 0xffffff, metalness: 0,    roughness: 0.9 },
   label:    { color: 0xe9eef5, metalness: 0.1,  roughness: 0.6 },
+  arrow:    { color: 0xd9342b, metalness: 0.1,  roughness: 0.5 },
   glass:    { color: 0x9fc6ff, metalness: 0,    roughness: 0.05, transparent: true, opacity: 0.22 },
   cell:     { color: 0xe7e2d6, metalness: 0.1,  roughness: 0.5 },
   oil:      { color: 0xf0a24a, metalness: 0,    roughness: 0.4, emissive: 0x4a2a05 },
@@ -33,6 +48,7 @@ const MATS = {
   plug:     { color: 0x4a3524, metalness: 0,    roughness: 0.95 },
   beam:     { color: 0x7fe3ff, metalness: 0,    roughness: 0.3, emissive: 0x2a8fb0, transparent: true, opacity: 0.55 },
   ir:       { color: 0xff6a3d, metalness: 0,    roughness: 0.3, emissive: 0xb0301a, transparent: true, opacity: 0.6 },
+  heat:     { color: 0xff7a3d, metalness: 0.2,  roughness: 0.4, emissive: 0x5a1a05 },
   lamp:     { color: 0xfff1c2, metalness: 0,    roughness: 0.2, emissive: 0xffc25a },
   uv:       { color: 0xd9c8ff, metalness: 0,    roughness: 0.2, emissive: 0x7a4dff },
   mirror:   { color: 0xe8edf3, metalness: 0.95, roughness: 0.08 },
@@ -44,6 +60,18 @@ const MATS = {
   led:      { color: 0x46d47a, metalness: 0,    roughness: 0.4, emissive: 0x1c7a3c },
   electrolyte: { color: 0xd9b25c, metalness: 0, roughness: 0.3, transparent: true, opacity: 0.45 }
 };
+// цвета корпуса (параметр шаблона «paint»): номер — как в выборе на вкладке «Размеры»
+export const PAINTS = [[0x2f62b0, 'синий'], [0xe0b02a, 'жёлтый'], [0xbfc7d0, 'серый металл'], [0xb63a32, 'красный'], [0x3f8a55, 'зелёный'], [0x2a2f36, 'чёрный'], [0xe0782a, 'оранжевый'], [0xe6eaee, 'белый']];
+
+// смещение k-го луча из n от оси трубы, доля радиуса: снизу вверх (путь 1 — нижний). 2 и 3 луча — на ±zc,
+// больше — по узлам Чебышёва (так ставят лучи многолучевых расходомеров; для своего прибора — не проверено)
+export function boff(k, n, zc) {
+  n = Math.max(1, Math.round(n)); zc = zc ?? 0.5;
+  if (n === 1) return 0;
+  if (n === 2) return k ? zc : -zc;
+  if (n === 3) return [-zc, 0, zc][k] ?? 0;
+  return -Math.cos((k + 1) * Math.PI / (n + 1));
+}
 
 export function createViewer({ canvas, labels }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -59,22 +87,24 @@ export function createViewer({ canvas, labels }) {
 
   const cutPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0.5);   // оставляет z ≤ 0,5: передняя половина снята
   const root = new THREE.Group(); scene.add(root);
-  let parts = [];        // { id, pick, group, home, ex, sim, shell, meshes, center }
+  let parts = [];        // { id, pick, group, home, ex, sim, shell, meshes, center, win }
   let byPick = new Map(); // pick → { name, info, search, label, items: [] }
   let explodeT = 0, explodeTo = 0, cut = false, xray = false, showLabels = false;
   let selected = null, faultParts = new Set(), focusSet = new Set();
-  let lcdCanvas = null, lcdTex = null, lcdText = '';
+  let lcdCanvas = null, lcdTex = null, lcdText = '', lcdMax = 4;
   let flow = null, flowSpeed = 0, defl = 0, eqOpen = false, plugs = { H: false, L: false };
   let beams = [], gas = null, rays = [], vort = null;
+  let curValues = {}, curTpl = null, paintHex = null, docNames = {};
   const S = { beams: [], gasOut: 0, gasIn: 0, ir: 1, heat: 0, vortexF: 0, clog: 0 };   // состояние анимаций от стенда
   let home = null;
   const api = { onPick: null };
+  const V0 = new THREE.Vector3();
 
   /* ---------- сборка из шаблона ---------- */
   function scopeOf(tpl, values) {
     const sc = {};
     for (const p of tpl.params) if (!p.text) sc[p.id] = Number(values[p.id] ?? p.def);
-    sc.Math = Math;
+    sc.Math = Math; sc.PI = Math.PI; sc.boff = boff; sc.k = 0;
     for (const [k, e] of Object.entries(tpl.vars || {})) sc[k] = ev(e, sc);
     return sc;
   }
@@ -86,9 +116,18 @@ export function createViewer({ canvas, labels }) {
     return Number(new Function(...keys, `return (${x});`)(...keys.map(k => sc[k])));
   }
   const vec = (a, sc) => new THREE.Vector3(ev(a[0], sc), ev(a[1], sc), ev(a[2], sc));
+  // текст надписи: {maker} → значение текстового параметра (или его значение по умолчанию)
+  function textOf(t) {
+    return String(t || '').replace(/\{(\w+)\}/g, (_, id) => {
+      const v = curValues[id] ?? (curTpl.params.find(p => p.id === id) || {}).def;
+      return v === undefined || v === null ? '' : String(v);
+    });
+  }
 
   function material(name) {
-    const m = new THREE.MeshStandardMaterial(Object.assign({}, MATS[name] || MATS.steel));
+    const base = Object.assign({}, MATS[name] || MATS.steel);
+    if (name === 'paint' && paintHex !== null) { base.color = paintHex; if (paintHex === PAINTS[2][0]) { base.metalness = 0.55; base.roughness = 0.4; } }
+    const m = new THREE.MeshStandardMaterial(base);
     if (name === 'lcd') {
       if (!lcdCanvas) { lcdCanvas = document.createElement('canvas'); lcdCanvas.width = 256; lcdCanvas.height = 150; lcdTex = new THREE.CanvasTexture(lcdCanvas); lcdTex.colorSpace = THREE.SRGBColorSpace; }
       m.map = lcdTex; m.emissive = new THREE.Color(0x223322); m.emissiveMap = lcdTex; m.emissiveIntensity = 0.6;
@@ -101,13 +140,46 @@ export function createViewer({ canvas, labels }) {
     else if (axis === 'z') geo.rotateX(Math.PI / 2);
     return geo;
   }
-  function meshesFor(p, sc) {
+  // геометрия, собранная «вверх по y», — сдвиг вдоль оси, разворот (dir −1) и поворот на ось детали
+  function bake(geo, y, axis, dir) { geo.translate(0, y, 0); if (dir < 0) geo.rotateZ(Math.PI); return orient(geo, axis); }
+  // плоская форма в XY, вытянутая по z на h и повёрнутая так, чтобы z смотрела по оси детали
+  function extrudeOn(shape, h, axis, opts) {
+    const g = new THREE.ExtrudeGeometry(shape, Object.assign({ depth: h, bevelEnabled: false, curveSegments: 36 }, opts || {}));
+    g.translate(0, 0, -h / 2);
+    if (axis === 'x') g.rotateY(Math.PI / 2); else if (axis === 'y') g.rotateX(-Math.PI / 2);
+    return g;
+  }
+  const circle = (r, x = 0, y = 0, cw = false) => { const p = new THREE.Path(); p.absarc(x, y, r, 0, Math.PI * 2, cw); return p; };
+  function tagTexture(text, w, h) {
+    const c = document.createElement('canvas'), W = 512, H = Math.max(64, Math.round(512 * h / Math.max(1, w)));
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    g.fillStyle = '#eef2f6'; g.fillRect(0, 0, W, H);
+    g.strokeStyle = '#1f3d6b'; g.lineWidth = Math.max(4, H * 0.05); g.strokeRect(g.lineWidth / 2, g.lineWidth / 2, W - g.lineWidth, H - g.lineWidth);
+    const lines = textOf(text).split('\n').map(s => s.trim()).filter(Boolean).slice(0, 3);
+    g.fillStyle = '#1f3d6b'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    lines.forEach((s, i) => {
+      const big = i === 0, size = Math.min(H / (lines.length + (big ? 0.4 : 0.9)), big ? 150 : 70);
+      g.font = `${big ? 800 : 600} ${Math.round(size)}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+      let fs = size; while (g.measureText(s).width > W * 0.9 && fs > 10) { fs *= 0.92; g.font = `${big ? 800 : 600} ${Math.round(fs)}px system-ui, sans-serif`; }
+      g.fillText(s, W / 2, H * (i + 0.5) / lines.length);
+    });
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+  // ось детали может быть выражением («housing == 1 ? 'y' : 'z'») — тогда вычисляется
+  function axisOf(a, sc) {
+    if (a === undefined || a === 'x' || a === 'y' || a === 'z') return a;
+    const keys = Object.keys(sc), v = String(new Function(...keys, `return (${a});`)(...keys.map(k => sc[k])));
+    return v === 'x' || v === 'y' || v === 'z' ? v : undefined;
+  }
+  function meshesFor(p0, sc) {
+    const p = p0.axis !== undefined ? Object.assign({}, p0, { axis: axisOf(p0.axis, sc) }) : p0;
     const out = [];
     const add = (geo, mat) => { const m = new THREE.Mesh(geo, material(mat)); out.push(m); return m; };
     switch (p.kind) {
       case 'cyl': {   // open: без торцов (корпус, в который заглядывают через окно); dir — ось по направлению
         const r = ev(p.r, sc), h = ev(p.h, sc), r2 = p.r2 !== undefined ? ev(p.r2, sc) : r;
-        const g = new THREE.CylinderGeometry(r2, r, h, r > 30 ? 56 : 32, 1, !!p.open);
+        const g = new THREE.CylinderGeometry(r2, r, h, p.seg ? ev(p.seg, sc) : r > 30 ? 56 : 32, 1, !!p.open);
         if (p.dir) g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), vec(p.dir, sc).normalize()));
         else orient(g, p.axis);
         const m = add(g, p.mat);
@@ -117,10 +189,8 @@ export function createViewer({ canvas, labels }) {
       case 'plate': {   // пластина с отверстиями: n отверстий радиуса rh на окружности rc (n = 1, rc = 0 — одно по центру)
         const R = ev(p.r, sc), h = ev(p.h, sc), n = Math.round(ev(p.holes.n, sc)), rc = ev(p.holes.rc, sc), rh = ev(p.holes.rh, sc), rot = ev(p.holes.rot || 0, sc);
         const shape = new THREE.Shape(); shape.absarc(0, 0, R, 0, Math.PI * 2, false);
-        for (let i = 0; i < n; i++) { const a = rot + i * Math.PI * 2 / n, hp = new THREE.Path(); hp.absarc(rc * Math.cos(a), rc * Math.sin(a), rh, 0, Math.PI * 2, true); shape.holes.push(hp); }
-        const g = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false, curveSegments: 40 }); g.translate(0, 0, -h / 2);
-        if (p.axis === 'x') g.rotateY(Math.PI / 2); else if (p.axis === 'y') g.rotateX(Math.PI / 2);
-        add(g, p.mat); break;
+        for (let i = 0; i < n; i++) { const a = rot + i * Math.PI * 2 / n; shape.holes.push(circle(rh, rc * Math.cos(a), rc * Math.sin(a), true)); }
+        add(extrudeOn(shape, h, p.axis), p.mat); break;
       }
       case 'prism': {   // призма: многоугольник [[x, z]…] вытянут по высоте h (ось y)
         const pts = p.shape.map(a => new THREE.Vector2(ev(a[0], sc), -ev(a[1], sc))), h = ev(p.h, sc);
@@ -131,6 +201,61 @@ export function createViewer({ canvas, labels }) {
         const r = ev(p.r, sc), ri = ev(p.ri, sc), h = ev(p.h, sc);
         const pr = [[ri, -h / 2], [r, -h / 2], [r, h / 2], [ri, h / 2], [ri, -h / 2]].map(([x, y]) => new THREE.Vector2(x, y));
         add(orient(new THREE.LatheGeometry(pr, 56), p.axis), p.mat); break;
+      }
+      case 'lathe': {   // тело вращения: профиль [[радиус, координата вдоль оси]…]
+        const pr = p.profile.map(a => new THREE.Vector2(Math.max(0, ev(a[0], sc)), ev(a[1], sc)));
+        const m = add(orient(new THREE.LatheGeometry(pr, p.seg ? ev(p.seg, sc) : 56), p.axis), p.mat); m.userData.double = true; break;
+      }
+      case 'rbox': {   // коробка со скруглёнными рёбрами: size [x, y, z], rad — радиус скругления
+        const [w, h, d] = p.size.map(x => ev(x, sc)), rr = Math.max(0.5, Math.min(p.rad !== undefined ? ev(p.rad, sc) : Math.min(w, h) * 0.12, w / 2 - 0.5, h / 2 - 0.5));
+        const bev = Math.min(rr * 0.5, d / 4), s = new THREE.Shape(), x0 = -w / 2 + bev, y0 = -h / 2 + bev, x1 = w / 2 - bev, y1 = h / 2 - bev, r = Math.max(0.3, rr - bev);
+        s.moveTo(x0 + r, y0); s.lineTo(x1 - r, y0); s.quadraticCurveTo(x1, y0, x1, y0 + r); s.lineTo(x1, y1 - r); s.quadraticCurveTo(x1, y1, x1 - r, y1);
+        s.lineTo(x0 + r, y1); s.quadraticCurveTo(x0, y1, x0, y1 - r); s.lineTo(x0, y0 + r); s.quadraticCurveTo(x0, y0, x0 + r, y0);
+        const g = new THREE.ExtrudeGeometry(s, { depth: d - 2 * bev, bevelEnabled: true, bevelSize: bev, bevelThickness: bev, bevelSegments: 2, curveSegments: 6 });
+        g.translate(0, 0, -(d - 2 * bev) / 2);
+        add(g, p.mat); break;
+      }
+      case 'flange': {   // фланец: r — наружный, ri — проход, h — толщина, n отверстий rh на окружности rb, уплотнительная поверхность rf × hf со стороны face (−1/+1)
+        const R = ev(p.r, sc), ri = ev(p.ri, sc), h = ev(p.h, sc), n = Math.round(ev(p.n ?? 8, sc)), rb = ev(p.rb ?? (R + ri) / 2, sc), rh = ev(p.rh ?? Math.max(3, (R - ri) * 0.1), sc);
+        const s = new THREE.Shape(); s.absarc(0, 0, R, 0, Math.PI * 2, false); s.holes.push(circle(ri, 0, 0, true));
+        for (let i = 0; i < n; i++) { const a = Math.PI / n + i * Math.PI * 2 / n; s.holes.push(circle(rh, rb * Math.cos(a), rb * Math.sin(a), true)); }
+        add(extrudeOn(s, h, p.axis || 'x'), p.mat);
+        const rf = p.rf !== undefined ? ev(p.rf, sc) : Math.max(ri + 4, rb - rh - 4), hf = p.hf !== undefined ? ev(p.hf, sc) : 2, face = p.face !== undefined ? ev(p.face, sc) : -1;
+        if (hf > 0 && rf > ri) {
+          const y0 = face * h / 2, pr = [[ri, y0], [rf, y0], [rf, y0 + face * hf], [ri, y0 + face * hf], [ri, y0]].map(([x, y]) => new THREE.Vector2(x, y));
+          add(orient(new THREE.LatheGeometry(pr, 56), p.axis || 'x'), p.mat);
+        }
+        break;
+      }
+      case 'studs': {   // шпильки с гайками по окружности rb: n штук, длина h, радиус r, ось axis
+        const n = Math.round(ev(p.n, sc)), rb = ev(p.rb, sc), r = ev(p.r, sc), h = ev(p.h, sc), ax = p.axis || 'x', nh = r * 1.6;
+        for (let i = 0; i < n; i++) {
+          const a = Math.PI / n + i * Math.PI * 2 / n, u = rb * Math.cos(a), v = rb * Math.sin(a);
+          const place = g => { if (ax === 'x') g.translate(0, u, v); else if (ax === 'y') g.translate(u, 0, v); else g.translate(u, v, 0); return g; };
+          add(place(orient(new THREE.CylinderGeometry(r, r, h, 12), ax)), p.mat);
+          for (const sgn of [-1, 1]) add(place(bake(new THREE.CylinderGeometry(r * 1.75, r * 1.75, nh, 6), sgn * (h / 2 - nh / 2 - r * 0.6), ax, 1)), p.mat);
+        }
+        break;
+      }
+      case 'gland': {   // кабельный ввод: гайка-шестигранник, корпус, купол уплотнения; ось axis, dir — наружу
+        const r = ev(p.r, sc), h = ev(p.h ?? r * 2.4, sc), ax = p.axis || 'x', dir = p.dir !== undefined ? ev(p.dir, sc) : 1;
+        add(bake(new THREE.CylinderGeometry(r * 1.05, r * 1.05, h * 0.22, 20), h * 0.11, ax, dir), 'steelHi');                 // резьба в корпусе
+        add(bake(new THREE.CylinderGeometry(r * 1.45, r * 1.45, h * 0.28, 6), h * 0.36, ax, dir), p.mat || 'black');            // гайка
+        add(bake(new THREE.CylinderGeometry(r * 1.2, r * 1.32, h * 0.3, 6), h * 0.65, ax, dir), p.mat || 'black');              // корпус ввода
+        const dome = new THREE.SphereGeometry(r * 1.05, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2); dome.scale(1, 0.55, 1);
+        add(bake(dome, h * 0.8, ax, dir), p.mat || 'black');
+        if (p.cable) add(bake(new THREE.CylinderGeometry(r * 0.55, r * 0.55, h * 1.2, 12), h * 1.35, ax, dir), 'rubber');
+        break;
+      }
+      case 'tag': {   // табличка с надписью: size [ширина, высота], смотрит по +z; text — «{maker}\n{model}»
+        const w = ev(p.size[0], sc), h = ev(p.size[1], sc);
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 1.2), material('label'));
+        m.material.map = tagTexture(p.text, w, h); m.material.needsUpdate = true; out.push(m); break;
+      }
+      case 'arrow': {   // стрелка направления потока: длина L по +x, ширина W, смотрит по +z
+        const L = ev(p.L, sc), W = ev(p.W ?? L * 0.3, sc), s = new THREE.Shape();
+        s.moveTo(-L / 2, -W * 0.22); s.lineTo(L * 0.18, -W * 0.22); s.lineTo(L * 0.18, -W / 2); s.lineTo(L / 2, 0); s.lineTo(L * 0.18, W / 2); s.lineTo(L * 0.18, W * 0.22); s.lineTo(-L / 2, W * 0.22); s.lineTo(-L / 2, -W * 0.22);
+        add(extrudeOn(s, 1.4, 'z'), p.mat || 'arrow'); break;
       }
       case 'orifice': {   // диафрагма: пластина с отверстием rb, фаска на выходе (по оси +)
         const R = ev(p.r, sc), rb = ev(p.rb, sc), h = ev(p.h, sc), ch = p.square ? 0 : Math.min(h * 0.7, (R - rb) * 0.3);   // square — прямоугольная кромка
@@ -149,7 +274,7 @@ export function createViewer({ canvas, labels }) {
       case 'disk': {   // плоская мембрана с кольцами — чтобы её можно было прогнуть
         const g = new THREE.RingGeometry(0.01, ev(p.r, sc), 40, 10);
         if (p.axis === 'x') g.rotateY(Math.PI / 2); else if (p.axis === 'y') g.rotateX(-Math.PI / 2);
-        g.userData.base = g.attributes.position.array.slice(); g.userData.r = ev(p.r, sc);
+        g.userData.base = g.attributes.position.array.slice(); g.userData.r = ev(p.r, sc); g.userData.axis = p.axis || 'z';
         const m = add(g, p.mat); m.material.side = THREE.DoubleSide; break;
       }
       case 'corr': {   // гофрированная разделительная мембрана
@@ -175,48 +300,102 @@ export function createViewer({ canvas, labels }) {
     }
     return out;
   }
+  // окно в корпусе: снят участок z > 0,5 и |x| < a (плоскости работают вместе — clipIntersection)
+  // windowTop — окно только ниже этой высоты: над окном остаётся полоса корпуса (табличка, стрелка)
+  const windowPlanes = (a, yt) => [new THREE.Plane(new THREE.Vector3(0, 0, -1), 0.5), new THREE.Plane(new THREE.Vector3(1, 0, 0), -a), new THREE.Plane(new THREE.Vector3(-1, 0, 0), -a)]
+    .concat(yt !== null && yt !== undefined ? [new THREE.Plane(new THREE.Vector3(0, 1, 0), -yt)] : []);
 
-  function build(tpl, values) {
+  function build(tpl, values, opts) {
     clear();
-    const sc = scopeOf(tpl, values || {});
+    curTpl = tpl; curValues = values || {}; docNames = (opts && opts.names) || {};
+    const sc = scopeOf(tpl, curValues);
+    paintHex = tpl.paint && curValues[tpl.paint] !== undefined && PAINTS[Math.round(Number(curValues[tpl.paint]))] ? PAINTS[Math.round(Number(curValues[tpl.paint]))][0] : null;
+    lcdMax = sc.dl ? Math.max(1, Math.min(4, Math.round(sc.dl))) : 4;
     const named = new Map();
     for (const p of tpl.parts) if (p.name) named.set(p.group || p.id, p);
+    // kvars шаблона — переменные, зависящие от номера повтора k (высота луча, полухорда): пересчитываются на каждом k
+    const setK = k => { sc.k = k; for (const [n, e] of Object.entries(tpl.kvars || {})) sc[n] = ev(e, sc); };
+    setK(0);
     for (const p of tpl.parts) {
-      if (p.when !== undefined && !ev(p.when, sc)) continue;
-      const pick = p.group || p.id;
-      const meta = named.get(pick) || p;
-      const base = vec(p.pos || [0, 0, 0], sc);
-      const offs = (p.at || [[0, 0]]).map(o => { const a = ev(o[0], sc), b = ev(o[1], sc); return (p.atAxes === 'xy') ? new THREE.Vector3(a, b, 0) : (p.atAxes === 'yz') ? new THREE.Vector3(0, a, b) : new THREE.Vector3(a, 0, b); });
-      offs.forEach((o, i) => {
-        const g = new THREE.Group();
-        const ms = meshesFor(p, sc);
-        ms.forEach(m => { m.userData.pick = pick; m.userData.shell = !!p.shell; g.add(m); });
-        if (ms.spin) { ms.spin.children.forEach(m => { m.userData.pick = pick; ms.push(m); }); g.add(ms.spin); }
-        const hp = base.clone().add(o);
-        if (p.kind === 'tube') hp.set(0, 0, 0);
-        g.position.copy(hp);
-        const ex = new THREE.Vector3(...(p.explode || meta.explode || [0, 0, 0]));
-        if (p.radial) { const d = new THREE.Vector3(o.x, 0, o.z).normalize().multiplyScalar(p.radial); ex.add(d); }
-        root.add(g);
-        const box = new THREE.Box3().setFromObject(g); const c = box.getCenter(new THREE.Vector3()).sub(g.position);
-        ms.forEach(m => { m.userData.cutaway = !!p.cutaway; });
-        const rec = { id: p.id + (offs.length > 1 ? '_' + i : ''), pick, group: g, home: hp, ex, sim: p.sim, shell: !!p.shell, cutaway: !!p.cutaway, meshes: ms, center: c, spin: ms.spin, spinAxis: ms.spinAxis };
-        parts.push(rec);
-        if (!byPick.has(pick)) byPick.set(pick, { id: pick, name: meta.name || pick, info: meta.info || '', search: meta.search || '', label: !!meta.label, items: [] });
-        byPick.get(pick).items.push(rec);
-        if (p.sim === 'flow') makeFlow(g, ev(p.ri || p.r, sc), ev(p.h, sc), p.flow || {}, sc);
-        if (p.sim === 'beam' && p.kind === 'tube') beams[ev(p.beam || 0, sc)] = { rec, a: vec(p.path[0], sc), b: vec(p.path[p.path.length - 1], sc), t: Math.random(), dir: 1 };
-        if (p.sim === 'ray' && p.kind === 'tube') rays.push({ rec, pts: p.path.map(a => vec(a, sc)), t: 0 });
-        if (p.cloud) makeGas(p.cloud, sc);
-        if (p.sim === 'plugH' || p.sim === 'plugL') g.visible = false;
-      });
+      const reps = p.repeat !== undefined ? Math.max(0, Math.min(64, Math.round(ev(p.repeat, sc)))) : 1;
+      for (let k = 0; k < reps; k++) { setK(k); buildPart(p, sc, named, reps > 1 ? '_' + k : ''); }
+      setK(0);
     }
+    autoExplode(tpl, sc);
     makeLabels();
     applyLook(); drawLcd(lcdText || '');
+    // сборка заметно поменялась (другое исполнение, отдельный конвертор) — камера отъезжает, чтобы всё влезло
+    const rad = boxFor(explodeTo).getBoundingSphere(new THREE.Sphere()).radius;
     if (!home) { resize(); frame(0); }
+    else if (lastRad && Math.abs(rad - lastRad) / lastRad > 0.06) frame(explodeTo, true, false);
+    lastRad = rad;
+  }
+  let lastRad = 0;
+  function buildPart(p, sc, named, suffix) {
+    if (p.when !== undefined && !ev(p.when, sc)) return;
+    const pick = p.group || p.id;
+    const meta = named.get(pick) || p;
+    const base = vec(p.pos || [0, 0, 0], sc);
+    const offs = (p.at || [[0, 0]]).map(o => { const a = ev(o[0], sc), b = ev(o[1], sc); return (p.atAxes === 'xy') ? new THREE.Vector3(a, b, 0) : (p.atAxes === 'yz') ? new THREE.Vector3(0, a, b) : new THREE.Vector3(a, 0, b); });
+    const win = p.window !== undefined ? ev(p.window, sc) : 0, winTop = p.windowTop !== undefined ? ev(p.windowTop, sc) : null;
+    offs.forEach((o, i) => {
+      const g = new THREE.Group();
+      const ms = meshesFor(p, sc);
+      ms.forEach(m => { m.userData.pick = pick; m.userData.shell = !!p.shell; m.userData.win = win; m.userData.winTop = winTop; g.add(m); });
+      if (ms.spin) { ms.spin.children.forEach(m => { m.userData.pick = pick; ms.push(m); }); g.add(ms.spin); }
+      const hp = base.clone().add(o);
+      if (p.kind === 'tube') hp.set(0, 0, 0);
+      g.position.copy(hp);
+      if (p.rot) g.rotation.set(...p.rot.map(x => ev(x, sc) * Math.PI / 180));
+      const explicit = !!(p.explode || meta.explode);
+      const ex = explicit ? vec(p.explode || meta.explode, sc) : new THREE.Vector3();
+      if (p.radial) { const d = new THREE.Vector3(o.x, 0, o.z).normalize().multiplyScalar(p.radial); ex.add(d); }
+      root.add(g);
+      const box = new THREE.Box3().setFromObject(g); const c = box.getCenter(new THREE.Vector3()).sub(g.position);
+      ms.forEach(m => { m.userData.cutaway = !!p.cutaway; });
+      const rec = { id: p.id + suffix + (offs.length > 1 ? '_' + i : ''), pick, group: g, home: hp, ex, explicit, sim: p.sim, shell: !!p.shell, cutaway: !!p.cutaway, win, winTop, meshes: ms, center: c, spin: ms.spin, spinAxis: ms.spinAxis };
+      parts.push(rec);
+      if (!byPick.has(pick)) {
+        const dn = docNames[pick];
+        byPick.set(pick, { id: pick, name: dn ? dn.name : (meta.name || pick), info: (dn ? `По документу: «${dn.name}», ${dn.src}. ` : '') + (meta.info || ''), search: meta.search || '', label: !!meta.label, doc: dn || null, items: [] });
+      }
+      byPick.get(pick).items.push(rec);
+      if (p.sim === 'flow') makeFlow(g, ev(p.ri || p.r, sc), ev(p.flowLen || p.h, sc), p.flow || {}, sc);
+      if (p.sim === 'beam' && p.kind === 'tube') beams[Math.round(ev(p.beam ?? 'k', sc))] = { rec, a: vec(p.path[0], sc), b: vec(p.path[p.path.length - 1], sc), t: Math.random(), dir: 1 };
+      if (p.sim === 'ray' && p.kind === 'tube') rays.push({ rec, pts: p.path.map(a => vec(a, sc)), t: 0 });
+      if (p.cloud) makeGas(p.cloud, sc, rec);
+      if (p.sim === 'plugH' || p.sim === 'plugL') g.visible = false;
+    });
+  }
+  // разнесённый вид без смещений в шаблоне: деталь уходит от центра сборки к своему центру. Группа, у которой есть
+  // деталь в центре (корпус с проушинами), стоит целиком; группа, разбросанная вокруг центра (два фланца, болты,
+  // пары датчиков), расходится по деталям; остальные уходят группой.
+  // Центр — начало координат шаблона (там основное тело: труба, корпус) или explodeCenter шаблона.
+  function autoExplode(tpl, sc) {
+    if (tpl.autoExplode === false || !parts.length) return;
+    const all = new THREE.Box3(), cen = new Map(), gbox = new Map(), b = new THREE.Box3();
+    for (const r of parts) {
+      b.setFromObject(r.group); if (b.isEmpty()) continue;
+      all.union(b); cen.set(r, b.getCenter(new THREE.Vector3()));
+      if (!gbox.has(r.pick)) gbox.set(r.pick, new THREE.Box3()); gbox.get(r.pick).union(b);
+    }
+    if (all.isEmpty()) return;
+    const C = tpl.explodeCenter ? vec(tpl.explodeCenter, sc) : new THREE.Vector3(), R = all.getBoundingSphere(new THREE.Sphere()).radius || 1;
+    const push = d => { const len = d.length(); return len < R * 0.05 ? new THREE.Vector3() : d.normalize().multiplyScalar(R * 0.2 + len * 0.55); };
+    for (const [pick, info] of byPick) {
+      const items = info.items.filter(r => !r.explicit && cen.has(r)); if (!items.length) continue;
+      const gc = gbox.get(pick).getCenter(new THREE.Vector3());
+      const central = info.items.some(r => cen.has(r) && cen.get(r).distanceTo(C) < R * 0.08);
+      if (central) items.forEach(r => r.ex.set(0, 0, 0));
+      else if (gc.distanceTo(C) > R * 0.15 || items.length === 1) { const d = push(gc.clone().sub(C)); items.forEach(r => r.ex.copy(d)); }
+      else items.forEach(r => r.ex.copy(push(cen.get(r).clone().sub(C))));
+    }
   }
   function clear() {
-    for (const r of parts) r.group.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+    for (const r of parts) r.group.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map && o.material.map !== lcdTex) o.material.map.dispose(); o.material.dispose(); } });
+    if (gas) { gas.m.geometry.dispose(); gas.m.material.dispose(); }
+    for (const bm of beams) if (bm && bm.dot) { bm.dot.geometry.dispose(); bm.dot.material.dispose(); }
+    for (const ry of rays) if (ry.dot) { ry.dot.geometry.dispose(); ry.dot.material.dispose(); }
     root.clear(); parts = []; byPick = new Map(); flow = null; beams = []; rays = []; gas = null; vort = null;
     if (labels) labels.innerHTML = '';
   }
@@ -244,7 +423,7 @@ export function createViewer({ canvas, labels }) {
     }
     g.add(m);
     flow = { m, seeds, len, r, D: 2 * r, mode, holes, bar: cfg.bar !== undefined ? ev(cfg.bar, sc) : r * 0.3, xb: cfg.x !== undefined ? ev(cfg.x, sc) : 0,
-      cell: holes.length > 1 ? r * 0.55 : r * 0.86, hi: new THREE.Color(MATS.gasH.color), lo: new THREE.Color(MATS.gasL.color), liq: new THREE.Color(0x8fd0ff), t: 0 };
+      cell: holes.length > 1 ? r * 0.55 : r * 0.86, hi: new THREE.Color(MATS.gasH.color), lo: new THREE.Color(MATS.gasL.color), liq: new THREE.Color(cfg.color ? Number(cfg.color) : 0x8fd0ff), t: 0 };
     if (mode === 3) makeVortex(g, r);
   }
   const sm = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
@@ -273,6 +452,11 @@ export function createViewer({ canvas, labels }) {
       z += behind * f.bar * 0.35 * Math.sin(2 * Math.PI * (S.vortexF * f.t) - (x - f.xb) / (f.bar * 0.7));
       return { y: s.y, z, v: 1 + 0.2 * b, p: -1 };
     }
+    if (f.mode === 4) {   // погружной зонд (тепловой расходомер): обтекание стержня шириной bar в верхней половине трубы
+      const b = Math.exp(-((x / (1.0 * f.bar)) ** 2)), half = f.bar * 0.6 + 2;
+      const z = s.y > -f.r * 0.2 && Math.abs(s.z) < half ? s.z + Math.sign(s.z || 1) * (half - Math.abs(s.z)) * b : s.z;
+      return { y: s.y, z, v: 1 + 0.15 * b, p: -1 };
+    }
     return { y: s.y, z: s.z, v: 1, p: -1 };
   }
   // вихревая дорожка: вихри срываются поочерёдно с двух краёв тела обтекания и уходят по потоку.
@@ -285,8 +469,8 @@ export function createViewer({ canvas, labels }) {
     vort = { m, list: [], phase: 0, side: 1, r };
   }
   // частицы (поток, вихри, газ) не отсекаются по рамке: она считается один раз, а в первом кадре скрытые частицы стоят за кадром
-  // газ: частицы снаружи под насадкой и внутри камеры сенсора; число видимых — по концентрации
-  function makeGas(c, sc) {
+  // газ: частицы снаружи под насадкой и внутри камеры сенсора; число видимых — по концентрации; в разнесённом виде идут за деталью
+  function makeGas(c, sc, owner) {
     const n = 120, geo = new THREE.SphereGeometry(1.6, 6, 5);
     const mat = new THREE.MeshStandardMaterial({ color: 0xffc35a, emissive: 0x6a4200, roughness: 0.5 });
     mat.userData.base = { transparent: false, opacity: 1, emissive: mat.emissive.clone(), emissiveIntensity: 1 };
@@ -294,19 +478,20 @@ export function createViewer({ canvas, labels }) {
     const box = { r: ev(c.r, sc), out: [ev(c.yOut0, sc), ev(c.yOut1, sc)], in: [ev(c.yIn0, sc), ev(c.yIn1, sc)], rIn: ev(c.rIn || c.r, sc), x: ev(c.x || 0, sc), z: ev(c.z || 0, sc) };
     const pts = []; for (let i = 0; i < n; i++) pts.push({ inside: i % 2 === 1, p: new THREE.Vector3(), v: new THREE.Vector3(), rank: Math.floor(i / 2) });
     pts.forEach(q => respawn(q, box));
-    gas = { m, pts, box, n };
+    gas = { m, pts, box, n, owner };
   }
   function respawn(q, b) {
     const [y0, y1] = q.inside ? b.in : b.out, rr = (q.inside ? b.rIn : b.r) * Math.sqrt(Math.random()), a = Math.random() * Math.PI * 2;
     q.p.set(b.x + Math.cos(a) * rr, y0 + Math.random() * (y1 - y0), b.z + Math.sin(a) * rr);
   }
+  const shiftOf = rec => rec ? rec.group.position.clone().sub(rec.home) : V0.clone();
   /* ---------- подписи ---------- */
   function makeLabels() {
     if (!labels) return;
     labels.innerHTML = '';
     for (const p of byPick.values()) {
       if (!p.label) continue;
-      const d = document.createElement('button'); d.type = 'button'; d.className = 'lbl3d'; d.textContent = p.name; d.dataset.pick = p.id;
+      const d = document.createElement('button'); d.type = 'button'; d.className = 'lbl3d' + (p.doc ? ' doc' : ''); d.textContent = p.name; d.dataset.pick = p.id;
       d.addEventListener('click', e => { e.stopPropagation(); select(p.id); api.onPick && api.onPick(p.id); });
       labels.appendChild(d); p.el = d;
     }
@@ -338,15 +523,19 @@ export function createViewer({ canvas, labels }) {
 
   /* ---------- вид ---------- */
   function applyLook() {
-    for (const r of parts) r.group.traverse(o => {
-      if (!o.isMesh) return;
-      const m = o.material, b = m.userData.base;
-      m.clippingPlanes = cut || r.cutaway ? [cutPlane] : null;
-      m.side = cut || r.cutaway || o.userData.double || o.geometry.type === 'RingGeometry' || o.geometry.type === 'LatheGeometry' ? THREE.DoubleSide : THREE.FrontSide;
-      const ghost = xray && r.shell;
-      m.transparent = ghost || b.transparent; m.opacity = ghost ? 0.14 : b.opacity; m.depthWrite = !ghost && !b.transparent;
-      m.needsUpdate = true;
-    });
+    for (const r of parts) {
+      const win = !cut && !r.cutaway && r.win > 0 ? windowPlanes(r.win, r.winTop) : null;
+      r.group.traverse(o => {
+        if (!o.isMesh) return;
+        const m = o.material, b = m.userData.base;
+        m.clippingPlanes = cut || r.cutaway ? [cutPlane] : win;
+        m.clipIntersection = !!win;
+        m.side = cut || r.cutaway || win || o.userData.double || o.geometry.type === 'RingGeometry' || o.geometry.type === 'LatheGeometry' ? THREE.DoubleSide : THREE.FrontSide;
+        const ghost = xray && r.shell;
+        m.transparent = ghost || b.transparent; m.opacity = ghost ? 0.14 : b.opacity; m.depthWrite = !ghost && !b.transparent;
+        m.needsUpdate = true;
+      });
+    }
   }
   function tint(t) {
     const pulse = 0.55 + 0.45 * Math.sin(t * 5);
@@ -392,13 +581,14 @@ export function createViewer({ canvas, labels }) {
   controls.addEventListener('start', () => { camAnim = null; });
 
   /* ---------- состояние модели: прогиб мембраны, индикатор, вентили, засоры, поток ---------- */
+  // индикатор: первая строка крупно, остальные мельче; строк не больше, чем у дисплея прибора (параметр dl шаблона)
   function drawLcd(t) {
     if (!lcdCanvas) return;
-    const c = lcdCanvas.getContext('2d'), [a, b] = String(t).split('\n');
+    const c = lcdCanvas.getContext('2d'), ls = String(t).split('\n').slice(0, lcdMax), n = Math.max(1, ls.length);
+    const L = [[[64, 86]], [[54, 74], [26, 122]], [[46, 52], [24, 92], [22, 132]], [[40, 42], [21, 76], [20, 106], [18, 136]]][n - 1];
     c.fillStyle = '#c7d8b6'; c.fillRect(0, 0, 256, 150);
     c.fillStyle = '#1b2a17'; c.textAlign = 'center';
-    c.font = '700 54px ui-monospace, Menlo, monospace'; c.fillText(a || '', 128, 78);
-    c.font = '600 26px ui-monospace, Menlo, monospace'; c.fillText(b || '', 128, 122);
+    ls.forEach((s, i) => { c.font = `${i ? 600 : 700} ${L[i][0]}px ui-monospace, Menlo, monospace`; c.fillText(s || '', 128, L[i][1]); });
     lcdTex.needsUpdate = true;
   }
   function setSim(s) {
@@ -414,10 +604,11 @@ export function createViewer({ canvas, labels }) {
     for (const r of parts) {
       if (r.sim === 'diaphragm') {
         const g = r.meshes[0].geometry, pos = g.attributes.position, base = g.userData.base, R = g.userData.r;
-        // мембрана в плоскости YZ: прогиб по X в сторону камеры «−» (вправо) при положительном перепаде
+        // мембрана прогибается поперёк своей плоскости: в плоскости YZ — по X (к камере «−»), в плоскости XZ — по Y (вверх)
+        const ax = g.userData.axis === 'y' ? 1 : g.userData.axis === 'z' ? 2 : 0, u = ax === 0 ? 1 : 0, v = ax === 2 ? 1 : 2;
         for (let i = 0; i < pos.count; i++) {
-          const y = base[i * 3 + 1], z = base[i * 3 + 2], q = 1 - (y * y + z * z) / (R * R);
-          pos.array[i * 3] = base[i * 3] + defl * 6 * Math.max(0, q);
+          const a = base[i * 3 + u], b = base[i * 3 + v], q = 1 - (a * a + b * b) / (R * R);
+          pos.array[i * 3 + ax] = base[i * 3 + ax] + defl * Math.min(6, R * 0.3) * Math.max(0, q);
         }
         pos.needsUpdate = true; g.computeVertexNormals();
       }
@@ -475,7 +666,7 @@ export function createViewer({ canvas, labels }) {
       bm.t += dt * 0.9 * along;
       if (bm.t >= 1) { bm.t = 0; bm.dir = -bm.dir; }
       const a = bm.dir > 0 ? bm.a : bm.b, b = bm.dir > 0 ? bm.b : bm.a;
-      bm.dot.position.lerpVectors(a, b, bm.t);
+      bm.dot.position.lerpVectors(a, b, bm.t).add(shiftOf(bm.rec));
       bm.dot.material.emissive.setHex(bm.dir > 0 ? 0x7fe3ff : 0xffd27f);
     }
     // ИК-луч: импульсы света от источника к детектору; яркость падает с концентрацией (поглощение)
@@ -487,12 +678,12 @@ export function createViewer({ canvas, labels }) {
         ry.curve = new THREE.CatmullRomCurve3(ry.pts, false, 'centripetal', 0.2);
       }
       ry.t = (ry.t + dt * 0.7) % 1;
-      ry.dot.position.copy(ry.curve.getPointAt(ry.t));
+      ry.dot.position.copy(ry.curve.getPointAt(ry.t)).add(shiftOf(ry.rec));
       const I = Math.max(0, Math.min(1, S.ir)) * (1 - 0.6 * ry.t * (1 - S.ir)), dirty = S.dirty ? 0.45 : 1;
       ry.dot.material.emissiveIntensity = 0.3 + 1.4 * I * dirty;
       for (const o of ry.rec.meshes) { o.material.opacity = 0.15 + 0.5 * S.ir * dirty; }
     }
-    // нагрев чувствительного элемента (пеллистор): светится сильнее при каталитическом сгорании
+    // нагрев чувствительного элемента (пеллистор, нагреваемый термометр теплового расходомера)
     for (const r of parts) if (r.sim === 'glow') for (const o of r.meshes) {
       if (faultParts.has(r.pick) || selected === r.pick) continue;
       o.material.emissive.setHex(0xff5a1a); o.material.emissiveIntensity = 0.15 + 1.2 * Math.max(0, Math.min(1, S.heat));
@@ -504,7 +695,7 @@ export function createViewer({ canvas, labels }) {
       o.material.emissive.setHex(0xff6a3d); o.material.emissiveIntensity = 0.1 + 0.9 * lvl;
     }
     if (gas) {
-      const m4 = new THREE.Matrix4(), b = gas.box, half = gas.n / 2;
+      const m4 = new THREE.Matrix4(), b = gas.box, half = gas.n / 2, off = shiftOf(gas.owner);
       const nOut = Math.round(half * Math.max(0, Math.min(1, S.gasOut))), nIn = Math.round(half * Math.max(0, Math.min(1, S.gasIn)));
       gas.pts.forEach((q, i) => {
         const show = q.inside ? q.rank < nIn : q.rank < nOut;
@@ -515,7 +706,7 @@ export function createViewer({ canvas, labels }) {
         const dx = q.p.x - b.x, dz = q.p.z - b.z, rr = Math.hypot(dx, dz);
         if (rr > R) { q.p.x = b.x + dx / rr * R; q.p.z = b.z + dz / rr * R; }
         if (q.p.y < y0 || q.p.y > y1) respawn(q, b);
-        m4.makeTranslation(q.p.x, q.p.y, q.p.z); gas.m.setMatrixAt(i, m4);
+        m4.makeTranslation(q.p.x + off.x, q.p.y + off.y, q.p.z + off.z); gas.m.setMatrixAt(i, m4);
       });
       gas.m.instanceMatrix.needsUpdate = true;
     }
@@ -530,8 +721,8 @@ export function createViewer({ canvas, labels }) {
     const rc = canvas.getBoundingClientRect();
     ndc.set((e.clientX - rc.left) / rc.width * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    const hits = ray.intersectObjects(root.children, true).filter(h => h.object.isMesh && !h.object.userData.noPick && h.object.visible
-      && !((cut || h.object.userData.cutaway) && h.point.z > cutPlane.constant) && !(xray && h.object.userData.shell));
+    const clipped = h => { const u = h.object.userData; if ((cut || u.cutaway) && h.point.z > cutPlane.constant) return true; return !cut && u.win > 0 && h.point.z > 0.5 && Math.abs(h.point.x) < u.win && (u.winTop === null || u.winTop === undefined || h.point.y < u.winTop); };
+    const hits = ray.intersectObjects(root.children, true).filter(h => h.object.isMesh && !h.object.userData.noPick && h.object.visible && !clipped(h) && !(xray && h.object.userData.shell));
     const pick = hits.length ? hits[0].object.userData.pick : null;
     select(pick); api.onPick && api.onPick(pick);
   });
@@ -547,17 +738,21 @@ export function createViewer({ canvas, labels }) {
     }
   }
   let running = true;
-  function loop() {
-    if (!running) return;
-    requestAnimationFrame(loop);
-    const dt = Math.min(0.05, clock.getDelta()), t = clock.elapsedTime;
+  function step(dt) {
+    const t = clock.elapsedTime;
     resize();
     explodeT += (explodeTo - explodeT) * Math.min(1, dt * 6);
+    if (Math.abs(explodeTo - explodeT) < 0.002) explodeT = explodeTo;
     const e = explodeT * explodeT * (3 - 2 * explodeT);
     for (const r of parts) r.group.position.copy(r.home).addScaledVector(r.ex, e);
     camStep(dt); simFrame(dt); tint(t); controls.update();
     renderer.render(scene, camera);
     placeLabels();
+  }
+  function loop() {
+    if (!running) return;
+    requestAnimationFrame(loop);
+    step(Math.min(0.05, clock.getDelta()));
   }
   document.addEventListener('visibilitychange', () => { const was = running; running = !document.hidden; if (running && !was) { clock.getDelta(); loop(); } });
   loop();
@@ -572,7 +767,12 @@ export function createViewer({ canvas, labels }) {
     setFaultParts(ids) { faultParts = new Set(ids); },
     focus(ids) { focusSet = new Set(ids || []); },
     reset() { frame(explodeTo, true, false); },
-    info(id) { return byPick.get(id) || null; }
+    info(id) { return byPick.get(id) || null; },
+    picks() { return [...byPick.values()].map(p => ({ id: p.id, name: p.name, doc: p.doc })); },
+    // для проверки без анимации (Playwright): остановить цикл и шагать вручную; сколько деталей уходит в разнесённом виде
+    pause(on) { running = !on; if (!on) { clock.getDelta(); loop(); } },
+    tick(dt = 1 / 30, n = 1) { for (let i = 0; i < n; i++) step(dt); },
+    explodeStats() { return { parts: parts.length, moving: parts.filter(r => r.ex.lengthSq() > 1).length }; }
   });
   Object.defineProperty(api, 'triangles', { get: () => renderer.info.render.triangles });
   return api;

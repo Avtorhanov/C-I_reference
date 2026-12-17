@@ -1207,19 +1207,47 @@
 
   /* ---------- 3D-модели: готовые и по документам ---------- */
   function models3d() { return [...M3.BUILTIN, ...M3.store.list()]; }
-  const open3dModel = m => { location.href = m.builtin ? `3d.html?pribor=${encodeURIComponent(m.id)}` : `3d.html?model=${encodeURIComponent(m.id)}`; };
+  const go3d = m => { location.href = m.builtin ? `3d.html?pribor=${encodeURIComponent(m.id)}` : `3d.html?model=${encodeURIComponent(m.id)}`; };
+  // модель, собранная прежней версией разбора документа, пересобирается (тот же id, введённые размеры остаются);
+  // картинок из документа ещё нет — берутся. Потом открывается 3D.
+  async function open3dModel(m) {
+    if (!m.builtin && m.docId && docs.get(m.docId)) {
+      const d = docs.get(m.docId), n = M3.upgrade(m, d);
+      if (n) { M3.store.add(n); m = n; toast('Модель обновлена по документу: конструкция и подписи деталей.', 'ok'); }
+      await pictures3d(m, d);
+    }
+    go3d(m);
+  }
   // по документу: модель уже есть — открыть, нет — создать и открыть; вид не узнан — выбрать вручную
   function open3dFor(a) {
-    if (!a) { toast('Для заметок 3D-модель не строится.', 'warn'); return; }
+    if (!a) { toast('Для заметок 3D-модели нет.', 'warn'); return; }
     const have = M3.store.byDoc(a.doc.id);
     if (have) { open3dModel(have); return; }
     if (!a.ok) { pickKind3d(a.doc); return; }
     make3d(a);
   }
-  function make3d(a) {
+  async function make3d(a) {
     const m = M3.buildModel(a);
     if (!M3.store.add(m)) { toast('Сохранить модель не получилось — хранилище переполнено.', 'err'); return; }
-    open3dModel(m);
+    await pictures3d(m, a.doc);
+    go3d(m);
+  }
+  // картинки устройства из документа (рисунок с подписями деталей, внешний вид) — рядом с моделью, на вкладке «Деталь»;
+  // цвет корпуса — по фото, если в модели его ещё нет. Не больше 8 секунд: не успели — модель откроется без картинок.
+  async function pictures3d(m, d) {
+    const KEYP = 'toir-3d-pics-' + m.id;
+    try { if (localStorage.getItem(KEYP) || !B.docPictures || !(m.picPages || []).length) return; } catch (e) { return; }
+    toast('Беру рисунки устройства из документа…');
+    let pics = [];
+    try { pics = await Promise.race([B.docPictures(d, m.picPages, 3), new Promise(r => setTimeout(() => r([]), 8000))]); } catch (e) { pics = []; }
+    const legendPages = new Set((m.docParts || []).filter(x => x.n || x.f).map(x => x.p));
+    pics.forEach(x => { x.cap = legendPages.has(x.p) ? 'Устройство (рисунок с подписями деталей)' : x.p === 1 ? 'Обложка документа' : 'Внешний вид'; });
+    const col = pics.find(x => x.color);
+    const tpl = M3.tplById(m.template);
+    if (col && !m.values.color && tpl) { m.values.color = { v: col.color.i, src: `по фото в документе, с. ${col.p} — преобладающий цвет; проверьте` }; M3.store.add(m); }
+    for (let n = pics.length; n >= 0; n--) {   // не влезает в хранилище — меньше картинок
+      try { localStorage.setItem(KEYP, JSON.stringify(pics.slice(0, n).map(({ p, src, cap }) => ({ p, src, cap })))); break; } catch (e) {}
+    }
   }
   // выбор вида прибора: шаблоны формы. Модель того же документа другого вида заменяется.
   function pickKind3d(d) {
@@ -1232,6 +1260,7 @@
         const id = r.dataset.tpl, old = M3.store.byDoc(d.id);
         if (old && old.template === id) { closeThen(() => open3dModel(old)); return; }
         const b = M3.analyze(d, id); if (!b || !b.ok) { toast('Не получилось построить модель.', 'err'); return; }
+        b.manual = true;
         if (old) M3.store.remove(old.id);
         closeThen(() => make3d(b));
       });
@@ -1239,8 +1268,10 @@
   }
   const KIND3D = {
     'pdt-koplanarnyj': 'перепад → ток 4–20 мА; сужающее устройство: диафрагма, стабилизирующая, Annubar',
+    'datchik-davleniya': 'давление → мембрана → ток 4–20 мА; штуцер, сенсорный блок, корпус электроники',
     'rashodomer-uz': 'лучи между датчиками, разность времени по потоку и против',
     'rashodomer-vihr': 'тело обтекания, вихревая дорожка, частота → расход',
+    'rashodomer-termo': 'нагреваемый термометр в потоке газа: мощность нагрева → массовый расход',
     'gazoanalizator': 'диффузия газа к сенсору: ИК, термокаталитический, электрохимический, ФИД'
   };
   function analyzeAll() {

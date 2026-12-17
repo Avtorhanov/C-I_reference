@@ -1,5 +1,5 @@
 /* Расчёт работы приборов для 3D-стенда — без DOM, проверяется в node (tests/model3d.mjs).
- * uz   — ультразвуковой расходомер по времени прохождения (три луча);
+ * uz   — ультразвуковой расходомер по времени прохождения (1–5 лучей, пути друг над другом или в вертикальной плоскости);
  * vihr — вихревой расходомер (вихревая дорожка Кармана);
  * gaz  — стационарный газоанализатор с ИК, термокаталитическим, электрохимическим или ФИД-сенсором.
  * Числа прибора (диапазоны, токи, пороги, время отклика) приходят из описания прибора dev.signal —
@@ -22,17 +22,31 @@ export function uzDefaults(dev) {
   const s = dev.signal;
   return { v: 2, c0: s.c0.v, qmax: s.qmax.v, tau: s.tau.v, faults: new Set() };
 }
+// смещение k-го луча из n от оси, доля радиуса, снизу вверх — как boff в js/model3d/viewer.js
+export function boff(k, n, zc) {
+  n = Math.max(1, Math.round(n)); zc = zc ?? 0.5;
+  if (n === 1) return 0;
+  if (n === 2) return k ? zc : -zc;
+  if (n === 3) return [-zc, 0, zc][k] ?? 0;
+  return -Math.cos((k + 1) * Math.PI / (n + 1));
+}
 export function uzSim(dev) {
-  const s = dev.signal; let pv = null, flick = 0, onMask = [true, true, true], noise = 0;
+  const s = dev.signal; let pv = null, flick = 0, onMask = [], noise = 0;
   function step(st, dt, vals) {
     const D = (vals.Dv || 96) / 1000, R = D / 2, phi = (vals.phi || 45) * Math.PI / 180, zc = vals.zc ?? 0.5;
-    const cp = Math.cos(phi), sp = Math.sin(phi), zs = [0, zc, -zc];
-    const empty = st.faults.has('empty'), gas = st.faults.has('gas');
+    const nb = Math.max(1, Math.round(vals.nb || 3)), stacked = Math.round(vals.layout ?? 0) === 0;
+    const cp = Math.cos(phi), sp = Math.sin(phi), zs = Array.from({ length: nb }, (_, k) => boff(k, nb, zc));
+    const empty = st.faults.has('empty'), gas = st.faults.has('gas'), openIx = nb > 1 ? 1 : 0;
     flick += dt;
-    if (flick > 0.35) { flick = 0; onMask = zs.map(() => !gas || Math.random() > 0.45); noise = gas ? (Math.random() - 0.5) * 0.3 : 0; }
+    if (flick > 0.35 || onMask.length !== nb) {
+      flick = 0;
+      // газ собирается вверху трубы: при путях друг над другом первым пропадает верхний (РЭ UFM 3030, 2.3), остальные — изредка (типовое)
+      onMask = zs.map((z, i) => !gas || Math.random() > (stacked ? (i === nb - 1 ? 0.85 : 0.15) : 0.45));
+      noise = gas ? (Math.random() - 0.5) * 0.3 : 0;
+    }
     const beams = zs.map((z, i) => {
-      const on = !empty && !(i === 1 && st.faults.has('sens_open')) && onMask[i];
-      const ratio = chordRatio(z), vch = st.v * ratio, L = 2 * R * Math.sqrt(1 - z * z) / sp;
+      const on = !empty && !(i === openIx && st.faults.has('sens_open')) && onMask[i];
+      const ratio = chordRatio(Math.abs(z)), vch = st.v * ratio, L = 2 * R * Math.sqrt(1 - z * z) / sp;
       const tAB = L / (st.c0 + vch * cp), tBA = L / (st.c0 - vch * cp);
       // по каждому лучу — скорость по формуле РЭ, приведённая к средней по сечению (веса каналов — не проверено)
       const vi = (L / (2 * cp)) * (tBA - tAB) / (tAB * tBA) / ratio;
@@ -44,9 +58,9 @@ export function uzSim(dev) {
     pv = lag(pv, vm, dt, st.tau);
     const area = Math.PI * R * R, Q = pv * area * 3600;
     const notes = []; let state = 'ok', msg = '';
-    if (empty) { state = 'alarm'; msg = s.msg.empty; notes.push(`Ошибка на всех трёх каналах, расход нулевой — ${s.msg.empty}.`); }
-    else if (st.faults.has('sens_open')) { msg = s.msg.open; notes.push(`Канал 2 не меряет — ${s.msg.open}. Расход по двум оставшимся каналам — поведение типовое, в документе не описано.`); }
-    if (gas && !empty) { state = 'warn'; msg = msg || s.msg.unrel; notes.push('Газ в жидкости: сигналы на каналах пропадают, показания скачут.'); }
+    if (empty) { state = 'alarm'; msg = s.msg.empty; notes.push(`Ошибка на всех путях, расход нулевой — ${s.msg.empty}.`); }
+    else if (st.faults.has('sens_open')) { msg = s.msg.open; notes.push(`Путь ${openIx + 1} не меряет — ${s.msg.open}. Расход по оставшимся путям — поведение типовое, в документе не описано.`); }
+    if (gas && !empty) { state = 'warn'; msg = msg || s.msg.unrel; notes.push(stacked && nb > 1 ? `Газ вверху трубы: верхний путь ${nb} пропадает, показания скачут.` : 'Газ в жидкости: сигналы на путях пропадают, показания скачут.'); }
     if (!empty && Math.abs(Q) > 2 * st.qmax) { state = 'warn'; msg = s.msg.over; notes.push(`Расход больше 2 × Qмакс — ${s.msg.over}.`); }
     if (Q < 0 && !empty) notes.push('Обратный поток: расходомер меряет в обоих направлениях, что выдаёт токовый выход при обратном потоке — по настройке направления, на модели 4 мА (не проверено).');
     const f = clamp(Q / st.qmax, 0, 1.0);
@@ -127,3 +141,38 @@ export function gazSim(dev) {
   }
   return { step };
 }
+
+/* ---------- тепловой (термомассовый) расходомер газа ----------
+ * Типовая модель, в РЭ не описана (там только «термическая дисперсия», t-mass 300, с. 181): нагреваемый термометр держит
+ * разность температур ΔT с газом; мощность нагрева по закону Кинга P = (a + b·√(ρ·v))·ΔT растёт с массовым расходом.
+ * Массовый расход Qm = ρн·v·S (плотность при нормальных условиях — у выбранного газа), приведённый объёмный Qн = v·S.
+ * Шкала тока — 0…Qmax, Qmax = ρн·vmax·S. */
+export const GASES = { air: { name: 'Воздух', rho: 1.293 }, ng: { name: 'Природный газ', rho: 0.73 }, n2: { name: 'Азот', rho: 1.25 }, co2: { name: 'CO₂', rho: 1.977 } };
+export function termoDefaults(dev) { return { v: 10, gas: 'air', tau: (dev.signal && dev.signal.tau && dev.signal.tau.def) || 1, faults: new Set() }; }
+export function termoSim(dev) {
+  const s = dev.signal || {}; let pv = null, jump = 0, jt = 0;
+  const dT = 20, a = 0.06, b = 0.11;   // ΔT, коэффициенты Кинга — типовые, не из документа
+  function step(st, dt, vals) {
+    const D = (vals.Dp || 150) / 1000, S = Math.PI * D * D / 4, rho = (GASES[st.gas] || GASES.air).rho;
+    const vmax = (s.vmax && s.vmax.v) || 40;
+    let k = 1;   // во сколько раз датчик «видит» теплоотдачу против чистого
+    if (st.faults.has('dirt')) k *= 0.7;
+    jt += dt; if (jt > 0.4) { jt = 0; jump = st.faults.has('cond') && Math.random() < 0.45 ? 0.25 + Math.random() * 0.6 : 0; }
+    const short = st.faults.has('short') ? 1 + 0.12 * Math.sin(performance.now() / 700) + 0.08 : 1;
+    const v = Math.max(0, st.v), P = (a + b * Math.sqrt(rho * v)) * dT;          // Вт — нужная мощность
+    const P0 = a * dT, Pseen = P0 + (P - P0) * k * short * (1 + jump);           // что видит электроника
+    const vSeen = Math.pow(Math.max(0, Pseen / dT - a) / b, 2) / rho;            // обратный пересчёт по той же кривой
+    pv = lag(pv, vSeen, dt, st.tau);
+    const Qm = rho * pv * S * 3600, Qn = pv * S * 3600, Qmax = rho * vmax * S * 3600;
+    const open = st.faults.has('open'), I = open ? 0 : 4 + 16 * clamp(Qm / Qmax, 0, 1);
+    const notes = []; let state = 'ok';
+    if (open) { state = 'alarm'; notes.push('Цепь выхода разорвана — тока нет.'); }
+    if (st.faults.has('dirt')) notes.push('Налёт: теплоотдача меньше — расход занижен примерно на 30 % (типовое).');
+    if (jump) { state = 'warn'; notes.push('Капля на нагреваемом термометре: скачок показаний вверх (типовое).'); }
+    if (st.faults.has('short')) notes.push('Короткий прямой участок: датчик видит искажённый профиль — погрешность и колебания (типовое).');
+    if (v > 70) notes.push('Больше 70 м/с: РЭ t-mass 300 советует точнее вводить рабочее давление — идёт поправка на скорость (с. 184).');
+    return { Qm, Qn, I, P, Pseen, state, notes, Qmax, v: pv };
+  }
+  return { step };
+}
+

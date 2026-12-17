@@ -105,6 +105,87 @@
     }
     return Math.min(1, area / (vp.width * vp.height));
   }
+  // прямоугольники растровых картинок страницы в координатах вида vp: [x0, y0, x1, y1]
+  async function imageRects(page, vp) {
+    const ops = await page.getOperatorList(), O = PDF().OPS, stack = [], out = [];
+    let m = [1, 0, 0, 1, 0, 0];
+    const mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+    const IMG = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintImageXObjectRepeat, O.paintJpegXObject].filter(x => x !== undefined));
+    for (let i = 0; i < ops.fnArray.length; i++) {
+      const fn = ops.fnArray[i], a = ops.argsArray[i];
+      if (fn === O.save) stack.push(m);
+      else if (fn === O.restore) m = stack.pop() || [1, 0, 0, 1, 0, 0];
+      else if (fn === O.transform) m = mul(m, a);
+      else if (fn === O.paintFormXObjectBegin) { stack.push(m); if (a && a[0] && a[0].length === 6) m = mul(m, a[0]); }
+      else if (fn === O.paintFormXObjectEnd) m = stack.pop() || [1, 0, 0, 1, 0, 0];
+      else if (IMG.has(fn)) {
+        const xs = [m[4], m[0] + m[4], m[2] + m[4], m[0] + m[2] + m[4]], ys = [m[5], m[1] + m[5], m[3] + m[5], m[1] + m[3] + m[5]];
+        // углы — через матрицу вида (convertToViewportRectangle в новых pdf.js нет)
+        const T = vp.transform, px = xs.map((x, k) => T[0] * x + T[2] * ys[k] + T[4]), py = xs.map((x, k) => T[1] * x + T[3] * ys[k] + T[5]);
+        out.push([Math.min(...px), Math.min(...py), Math.max(...px), Math.max(...py)]);
+      }
+    }
+    return out;
+  }
+  // преобладающий насыщенный цвет участка (корпус на фото): номер цвета модели (как PAINTS в js/model3d/viewer.js) и доля точек
+  function paintOf(g, x, y, w, h) {
+    if (w < 8 || h < 8) return null;
+    const d = g.getImageData(x, y, w, h).data, cnt = { 0: 0, 1: 0, 3: 0, 4: 0, 6: 0 }; let n = 0;
+    for (let i = 0; i < d.length; i += 16) {
+      const r = d[i] / 255, gg = d[i + 1] / 255, b = d[i + 2] / 255, mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), v = mx, sat = mx ? (mx - mn) / mx : 0;
+      if (mn > 0.9) continue;   // белый фон страницы и фото не считаем
+      n++;
+      if (sat < 0.38 || v < 0.28) continue;
+      let hue = mx === mn ? 0 : mx === r ? 60 * (((gg - b) / (mx - mn)) % 6) : mx === gg ? 60 * ((b - r) / (mx - mn) + 2) : 60 * ((r - gg) / (mx - mn) + 4); if (hue < 0) hue += 360;
+      const k = hue < 14 || hue >= 340 ? 3 : hue < 38 ? 6 : hue < 68 ? 1 : hue < 170 ? 4 : hue < 255 ? 0 : -1;
+      if (k >= 0) cnt[k]++;
+    }
+    const top = Object.entries(cnt).sort((a, b) => b[1] - a[1]);
+    if (n < 200 || top[0][1] / n < 0.08 || top[0][1] < 1.6 * top[1][1]) return null;
+    return { i: +top[0][0], share: +(top[0][1] / n).toFixed(3) };
+  }
+  // картинки устройства для 3D-модели: страницы из разбора документа (рисунок с подписями деталей, «внешний вид», обложка).
+  // Снимок шириной до 640 точек, обрезанный по растровым картинкам страницы, а у чертежа — по рисунку без полей и колонтитулов.
+  // Обложка берётся, только если на ней фото (картинки на 10 % страницы и больше). Цвет корпуса — по фото. Модель данных не меняется:
+  // справочник кладёт результат рядом с 3D-моделью (localStorage toir-3d-pics-<id>). → [{ p, src, photo, color }]
+  async function picturesFromPdf(pdf, wanted, max = 3) {
+    const out = [];
+    for (const p of wanted) {
+      if (out.length >= max || p < 1 || p > pdf.numPages) continue;
+      try {
+        const page = await pdf.getPage(p), v1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: Math.min(2, 900 / v1.width) });
+        // картинки от 3 % страницы; фон на всю страницу (подложка, скан) рамкой не считается
+        const rects = (await imageRects(page, vp)).filter(r => { const a = (r[2] - r[0]) * (r[3] - r[1]) / (vp.width * vp.height); return a > 0.03 && a < 0.85; });
+        const cover = rects.reduce((a, r) => a + (r[2] - r[0]) * (r[3] - r[1]), 0) / (vp.width * vp.height);
+        if (p === 1 && cover < 0.1) { page.cleanup(); continue; }
+        const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+        const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        await page.render({ canvasContext: g, viewport: vp }).promise; page.cleanup();
+        let box;
+        if (rects.length && cover >= 0.08) {
+          const big = Math.max(...rects.map(r => (r[2] - r[0]) * (r[3] - r[1]))), use = rects.filter(r => (r[2] - r[0]) * (r[3] - r[1]) >= big * 0.2);
+          box = [Math.min(...use.map(r => r[0])), Math.min(...use.map(r => r[1])), Math.max(...use.map(r => r[2])), Math.max(...use.map(r => r[3]))];
+        } else {   // чертёж: рамка непустых точек без верхних и нижних 6 % страницы
+          const y0 = Math.floor(c.height * 0.06), y1 = Math.floor(c.height * 0.94), d = g.getImageData(0, y0, c.width, y1 - y0).data;
+          let bx0 = c.width, by0 = c.height, bx1 = 0, by1 = 0;
+          for (let y = 0; y < y1 - y0; y += 2) for (let x = 0; x < c.width; x += 2) { const i = (y * c.width + x) * 4; if (d[i] < 225 || d[i + 1] < 225 || d[i + 2] < 225) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y + y0 < by0) by0 = y + y0; if (y + y0 > by1) by1 = y + y0; } }
+          box = bx1 > bx0 ? [bx0, by0, bx1, by1] : [0, 0, c.width, c.height];
+        }
+        const pad = 6, x0 = Math.max(0, Math.floor(box[0] - pad)), yy0 = Math.max(0, Math.floor(box[1] - pad)), x1 = Math.min(c.width, Math.ceil(box[2] + pad)), yy1 = Math.min(c.height, Math.ceil(box[3] + pad));
+        const color = rects.length ? paintOf(g, x0, yy0, x1 - x0, yy1 - yy0) : null;
+        const k = Math.min(1, 640 / (x1 - x0)), o = document.createElement('canvas'); o.width = Math.max(1, Math.round((x1 - x0) * k)); o.height = Math.max(1, Math.round((yy1 - yy0) * k));
+        o.getContext('2d').drawImage(c, x0, yy0, x1 - x0, yy1 - yy0, 0, 0, o.width, o.height);
+        out.push({ p, src: o.toDataURL('image/jpeg', 0.72), photo: rects.length > 0, color });
+        c.width = c.height = 0;
+      } catch (e) { if (window.TOIR_DEBUG) console.error("docPictures", p, e && e.message); }
+    }
+    return out;
+  }
+  async function docPictures(doc, wanted, max) {
+    if (!doc || doc.kind !== 'pdf' || !PDF()) return [];
+    const buf = await fileOf(doc.id); if (!buf) return [];
+    return picturesFromPdf(await pdfOf(doc.id, buf), wanted, max);
+  }
   function markHeadings(pages, sizes) {
     let body = 0, most = 0;
     for (const [h, n] of sizes) if (n > most) { most = n; body = h; }                        // основной шрифт — им набрано больше всего текста
@@ -483,7 +564,7 @@
   }
 
   window.Biblioteka = {
-    E, docs, on, init, addFiles, saveNote, update, remove, restore, fileOf, pdfOf, vpRect, isImage, native, relink, refreshLinked,
+    E, docs, on, init, addFiles, saveNote, update, remove, restore, fileOf, pdfOf, vpRect, isImage, native, relink, refreshLinked, docPictures, picturesFromPdf,
     get hasPdf() { return !!PDF(); }, get hasOcr() { return !!OCR(); },
     get engine() { return engPref; }, setEngine, recognizeDoc, recognizeAll, recognizePage, stopOcr, ocrPending, inQueue,
     get synonyms() { return synActive; }, setSynonyms, DEFAULT_SYNONYMS, exportText, bundleDocs, mergeDocs, mergeSynonyms, saveFile,

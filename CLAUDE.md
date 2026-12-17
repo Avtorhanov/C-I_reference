@@ -16,7 +16,7 @@ js/spravochnik.js     интерфейс справочника; css/app.css —
 poisk.html            стенд поиска одной страницей (та же база); на нём tools/vygruzka.js и tools/artefakt.js — DOM не ломать
 android/              APK: WebView + мост window.ToirAndroid (файлы и папки без копии, /saf?u=…); ключ android/toir.keystore не менять
 .github/workflows/apk.yml, tools/apk-www.sh   сборка APK в GitHub Actions → выпуск apk-<ветка>
-3d.html               3D-стенд: прибор по шаблону формы (js/model3d/: viewer.js, signal.js, stend.js, shablony/*.json — перепадчик, УЗ и вихревой расходомеры, газоанализатор, pribory/*.json; sim/ — расчёт и панель «Работа» для не-перепадчиков); вид и числа по документу — js/model3d/analiz.js (localStorage toir-3d-modeli, 3d.html?model=<id>); three.js r170 — js/vendor/three; проверка расчёта — node tests/model3d.mjs
+3d.html               3D-стенд: прибор по шаблону формы (js/model3d/: viewer.js, signal.js, stend.js, shablony/*.json — перепадчик, датчик давления, УЗ, вихревой и тепловой расходомеры, газоанализатор, pribory/*.json; sim/ — расчёт и панель «Работа» для не-перепадчиков); вид, конструкция, подписи к рисункам и числа по документу — js/model3d/analiz.js (localStorage toir-3d-modeli, 3d.html?model=<id>; рисунки — toir-3d-pics-<id>, Biblioteka.docPictures); three.js r170 — js/vendor/three; проверка расчёта — node tests/model3d.mjs
 js/search/engine.js   ядро поиска, без зависимостей; SYNONYMS_VERSION и стандартный словарь здесь
 js/ocr/               распознавание: ocr.js, tess-worker.js, pp-worker.js; модели tesseract/, ppocr/
 js/vendor/            ONNX Runtime Web 1.18.0 — без проверки на iPhone и в APK не менять

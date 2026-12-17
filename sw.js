@@ -19,8 +19,11 @@
  *           3D-модель по документу (js/model3d/analiz.js), полный экран в 3D, диафрагма с вырезом, новая иконка.
  * toir-v14: 3D-принцип по любому документу: ультразвуковой и вихревой расходомеры, газоанализатор (js/model3d/sim/),
  *           выбор вида вручную; у перепадчика — первичный элемент по документации Rosemount (405P, 405C, Annubar).
+ * toir-v15: 3D по конструкции из документа — признаки из текста (исполнение, корпус, число лучей, клавиши, вводы…),
+ *           подписи к рисункам → названия деталей, рисунки и цвет корпуса из документа; разнесённый вид у всех шаблонов;
+ *           новые шаблоны: датчик давления, тепловой (термомассовый) расходомер.
  */
-var VERSION = 'toir-v14';
+var VERSION = 'toir-v15';
 var OCR_CACHE = 'toir-ocr-1';   // модели — в своём кэше: при обновлении приложения 40 МБ не скачиваются заново
 var SHELL = [
   './',
@@ -42,6 +45,8 @@ var SHELL = [
   'js/model3d/shablony/rashodomer-uz.json',
   'js/model3d/shablony/rashodomer-vihr.json',
   'js/model3d/shablony/gazoanalizator.json',
+  'js/model3d/shablony/datchik-davleniya.json',
+  'js/model3d/shablony/rashodomer-termo.json',
   'js/model3d/sim/raschet.js',
   'js/model3d/sim/paneli.js',
   'js/model3d/pribory/rosemount-3051cd.json',

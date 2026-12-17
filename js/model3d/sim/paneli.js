@@ -2,7 +2,7 @@
  * Расчёт — js/model3d/sim/raschet.js; датчик разности давлений — прежняя вкладка (js/model3d/signal.js) в 3d.html.
  * createWork({ dev, tpl, el, esc }) → { st, step(dt, vals) → r, render(r), view(r) → состояние модели, readout(r), lcd(r) }.
  * Файл: js/model3d/sim/paneli.js */
-import { uzDefaults, uzSim, vihrDefaults, vihrSim, gazDefaults, gazSim, fmt } from './raschet.js';
+import { uzDefaults, uzSim, vihrDefaults, vihrSim, gazDefaults, gazSim, termoDefaults, termoSim, GASES, fmt } from './raschet.js';
 
 const num = v => Number(String(v).replace(',', '.'));
 const kv = items => `<div class="kv">${items.map(([id, t]) => `<div><small>${t}</small><b id="${id}">—</b></div>`).join('')}</div>`;
@@ -19,7 +19,7 @@ export function createWork({ dev, tpl, el, esc }) {
     const st = uzDefaults(dev), sim = uzSim(dev);
     el.innerHTML = slider('v', 'Средняя скорость потока', -s.vmax.v / 2, s.vmax.v, 0.1, st.v)
       + kv([['kQ', 'Расход'], ['gI', 'Ток'], ['kVm', 'Vm по лучам'], ['kSt', 'Состояние']])
-      + kv([['kAB', 'tAB, по потоку'], ['kBA', 'tBA, против'], ['kDt', 'tBA − tAB'], ['kCh', 'Каналы']])
+      + kv([['kAB', 'tAB, по потоку'], ['kBA', 'tBA, против'], ['kDt', 'tBA − tAB'], ['kCh', 'Пути, снизу вверх']])
       + `<div id="notesG"></div>
       <details class="panel" open><summary>Как это работает</summary>
         <p class="src">${esc(s.principle.src)}</p>
@@ -45,13 +45,14 @@ export function createWork({ dev, tpl, el, esc }) {
         setText('vV', `${fmt(st.v, 1)} м/с`); setText('tauV', `${fmt(st.tau, 1)} с`);
         setText('kQ', `${fmt(r.Q, 1)} м³/ч`); setText('gI', `${fmt(r.I, 2)} мА`); setText('kVm', `${fmt(r.vm, 2)} м/с`);
         setText('kSt', r.state === 'alarm' ? 'ошибка' : r.state === 'warn' ? 'внимание' : 'норма');
-        const b = r.beams[0]; setText('kAB', `${fmt(b.tAB * 1e6, 3)} мкс`); setText('kBA', `${fmt(b.tBA * 1e6, 3)} мкс`); setText('kDt', `${fmt(b.dt * 1e9, 1)} нс`);
+        const b = r.beams[Math.floor(r.beams.length / 2)]; setText('kAB', `${fmt(b.tAB * 1e6, 3)} мкс`); setText('kBA', `${fmt(b.tBA * 1e6, 3)} мкс`); setText('kDt', `${fmt(b.dt * 1e9, 1)} нс`);
         setText('kCh', r.beams.map((x, i) => `${i + 1}:${x.on ? '✓' : '✕'}`).join(' '));
         paintNotes(r);
       },
       view: r => ({ flow: Math.max(-1.2, Math.min(1.2, st.v / 6)), beams: r.beams.map(b => ({ on: b.on, k: b.k })), empty: st.faults.has('empty') }),
       readout: r => ({ main: `${fmt(r.I, 2)} мА`, sub: `${fmt(r.Q, 1)} м³/ч${r.msg ? ' · ' + r.msg : ''}`, alarm: r.state === 'alarm', warn: r.state === 'warn' }),
-      lcd: r => `${fmt(r.Q, 1)}\nм³/ч ${r.msg ? r.msg.slice(0, 12) : ''}`
+      // три строки, как у конвертора с трёхстрочным дисплеем: значение, единицы, маркер ▼ под «расход»; лишние строки отрежет просмотр по числу строк дисплея
+      lcd: r => `${fmt(r.Q, 1)}\nм³/ч${r.msg ? ' ' + r.msg.slice(0, 10) : ''}\n▼`
     };
   }
 
@@ -88,6 +89,38 @@ export function createWork({ dev, tpl, el, esc }) {
       view: r => ({ flow: Math.min(1.2, st.v / vTop(st.medium) * 1.2), vortexF: st.v > 0.05 ? 0.4 + 2.2 * Math.min(1, st.v / (s.ranges[st.medium] || s.ranges.liq)[1]) : 0 }),
       readout: r => ({ main: `${fmt(r.I, 2)} мА`, sub: `${fmt(r.Q, 2)} м³/ч · ${fmt(r.fSeen, 0)} Гц`, alarm: false, warn: r.state === 'warn' }),
       lcd: r => `${fmt(r.Q, 2)}\nм³/ч  ${fmt(r.fSeen, 0)} Гц`
+    };
+  }
+
+  if (tpl.sim === 'termo') {
+    const st = termoDefaults(dev), sim = termoSim(dev), vmax = (s && s.vmax && s.vmax.v) || 40;
+    const gases = Object.entries(GASES).map(([k, g]) => `<button type="button" data-g="${k}">${esc(g.name)}</button>`).join('');
+    el.innerHTML = `<div class="lab">Газ</div><div class="seg" id="segGas">${gases}</div><p class="src">Плотность при нормальных условиях — справочная, не из документа.</p>`
+      + slider('v', 'Скорость газа', 0, Math.max(10, vmax * 1.2), 0.1, st.v)
+      + kv([['kQm', 'Массовый расход'], ['gI', 'Ток'], ['kQn', 'Приведённый объёмный'], ['kP', 'Мощность нагрева']])
+      + `<div id="notesG"></div>
+      <details class="panel" open><summary>Как это работает</summary>
+        <p class="src">${esc((s && s.principle && s.principle.src) || 'Принцип в документе не найден — не проверено')}.</p>
+        <p class="src">Типовое устройство, в РЭ не описано: в потоке два термометра сопротивления. Один меряет температуру газа, второй подогревается и держится на ΔT теплее. Газ уносит тепло — чем больше молекул проходит мимо в секунду (массовый расход), тем больше мощность нагрева: P = (a + b·√(ρ·v))·ΔT. Поэтому прибор меряет массовый расход сразу, без поправки на давление и температуру. На модели нагреваемый термометр светится сильнее при большей мощности.</p>
+        <p class="src">Ток 4–20 мА — по шкале 0…Qmax при ${fmt(vmax, 0)} м/с (${esc((s && s.vmax && s.vmax.src) || 'не проверено')}).</p>
+      </details>
+      <details class="panel"><summary>Настройка</summary>${slider('tau', 'Демпфирование', 0, 10, 0.1, st.tau)}</details>`;
+    const paint = () => el.querySelectorAll('#segGas button').forEach(b => b.setAttribute('aria-pressed', b.dataset.g === st.gas));
+    $('segGas').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; st.gas = b.dataset.g; paint(); });
+    paint();
+    $('v').addEventListener('input', e => { st.v = num(e.target.value); });
+    $('tau').addEventListener('input', e => { st.tau = num(e.target.value); });
+    return {
+      st,
+      step: (dt, vals) => sim.step(st, dt, vals),
+      render(r) {
+        setText('vV', `${fmt(st.v, 1)} м/с`); setText('tauV', `${fmt(st.tau, 1)} с`);
+        setText('kQm', `${fmt(r.Qm, 1)} кг/ч`); setText('kQn', `${fmt(r.Qn, 1)} нм³/ч`); setText('gI', `${fmt(r.I, 2)} мА`); setText('kP', `${fmt(r.Pseen, 2)} Вт`);
+        paintNotes(r);
+      },
+      view: r => ({ flow: Math.min(1.2, st.v / vmax * 1.2), heat: Math.min(1, (r.Pseen - 1.2) / 6) }),
+      readout: r => ({ main: `${fmt(r.I, 2)} мА`, sub: `${fmt(r.Qm, 1)} кг/ч · ${fmt(r.Qn, 1)} нм³/ч`, alarm: r.state === 'alarm', warn: r.state === 'warn' }),
+      lcd: r => `${fmt(r.Qm, 1)}\nкг/ч\n${fmt(r.Qn, 1)} нм³/ч\n${fmt(st.v, 1)} м/с`
     };
   }
 

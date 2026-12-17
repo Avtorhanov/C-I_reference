@@ -23,7 +23,8 @@ export function createSim(dev) {
   let frozenH = null, frozenL = null, pv = null;
 
   function step(st, dt) {
-    let pH = P_STATIC + st.dp / 2, pL = P_STATIC - st.dp / 2;
+    // датчик избыточного давления (signal.gauge): одна камера, давление «−» — атмосфера; засор линии застывает весь сигнал
+    let pH = s.gauge ? P_STATIC + st.dp : P_STATIC + st.dp / 2, pL = s.gauge ? P_STATIC : P_STATIC - st.dp / 2;
     // засор: давление за пробкой застывает на значении в момент засора (упрощение; в жизни ещё дрейф)
     if (st.faults.has('clog_H')) { if (frozenH === null) frozenH = pH; pH = frozenH; } else frozenH = null;
     if (st.faults.has('clog_L')) { if (frozenL === null) frozenL = pL; pL = frozenL; } else frozenL = null;

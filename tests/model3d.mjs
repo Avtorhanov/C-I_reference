@@ -96,5 +96,68 @@ for (const id of ['rashodomer-uz', 'rashodomer-vihr', 'gazoanalizator']) {
   ok('газ ТК: отравление занижает показания', r.reading < 30, r.reading);
   st.faults.clear(); st.c = 120; for (let i = 0; i < 3000; i++) r = sim.step(st, 0.01, vals); ok('газ: выше диапазона → 22 мА', near(r.I, 22));
 }
+
+// ---------- 17.12: вид по названию и первым страницам, конструкция и подписи к рисункам из текста, новые шаблоны ----------
+import { termoDefaults, termoSim, boff } from '../js/model3d/sim/raschet.js';
+{
+  // тепловой расходомер упоминает «газоанализатор» и много раз «сенсор» — это не газоанализатор
+  const tm = doc('РЭ t-mass 300', 'Proline t-mass I 300 HART\nРасходомер-счетчик термально-массовый\nСенсор. Сенсор. Сенсор. Сенсор.\nподключение газоанализатора\nПринцип измерения Измерение массового расхода на основе принципа термической дисперсии.\nДлина вставной трубки Диапазон коррекции (глубина врезки)\n235 9 100 до 235 3,9 до 9,3\nопция G «4-строчный, с подсветкой»');
+  const a = M3.analyze(tm);
+  ok('t-mass → тепловой расходомер, не газоанализатор', a.ok && a.template === 'rashodomer-termo', a.template || a.why);
+  ok('t-mass: врезной датчик, 4 строки, длина 235 мм', a.found.cons.ins.v === 0 && a.found.cons.dl.v === 4 && a.found.cons.Lp.v === 235, a.found.cons);
+  ok('датчик давления — свой шаблон', M3.analyze(doc('Датчик давления Метран', 'Датчики давления Метран-150. Датчик избыточного давления, штуцер M20x1,5. Индикатор ЖКИ.')).template === 'datchik-davleniya');
+  ok('расходомер переменного перепада — перепадчик', M3.analyze(doc('Расходомеры переменного перепада давления', 'Расходомер переменного перепада давления с диафрагмой. Датчик давления.')).template === 'pdt-koplanarnyj');
+  const pos = M3.analyze(doc('Fieldvue DVC 6200', 'Цифровой контроллер клапана Fieldvue DVC6200 — позиционер. Позиционер устанавливается на привод.'));
+  ok('позиционер: шаблона нет — так и сказано, чужая модель не подставляется', !pos.ok && /позиционер/.test(pos.why), pos.why);
+  // УЗ: конструкция из текста РЭ UFM 3030 (строки как в документе)
+  const ufm = doc('ufm-3030-rpe', 'Измерение с помощью трех ультразвуковых лучей\nПуть 1 = нижний путь, путь 2 = средний путь, путь 3 = верхний путь\nкомпактного расходомера (UFM 3030 K)\nснятия передней (стеклянной) крышки отсека с электроникой\n1. 1-я линия (верхняя) строка\n3. 3-я строка (нижняя) дисплея с маркерами\n4. Поле компаса для обозначения ошибок\n5. Клавиши управления для программирования\n6. Магнитные датчики для программирования\nлевый крайний датчик соответствует левой клавише, правый — правой, верхний — центральной клавише\nиспользуйте отдельные кабельные вводы. KROHNE KROHNE');
+  const u = M3.analyze(ufm, 'rashodomer-uz').found.cons;
+  ok('УЗ: 3 луча, пути друг над другом, компактное, круглый корпус', u.nb.v === 3 && u.layout.v === 0 && u.ver.v === 0 && u.conv.v === 0, u);
+  ok('УЗ: дисплей 3 строки, 3 клавиши, магнитные датчики, 2 ввода, KROHNE', u.dl.v === 3 && u.keys.v === 3 && u.mag.v === 1 && u.ng.v === 2 && u.maker.v === 'KROHNE', u);
+  ok('УЗ: у значения конструкции — страница и строка', /^текст документа: «Путь 1/.test(u.layout.src), u.layout.src);
+  // подписи к рисунку устройства — в модель, по ним 3D называет детали
+  const leg = M3.analyze(doc('Прибор', 'Ультразвуковой расходомер, время прохождения.\n3.1 Конструкция прибора\n1 Крышка клеммного отсека\n2 Дисплей\n3 Корпус преобразователя\n4 Крышка отсека электроники\n5 Датчик'), 'rashodomer-uz');
+  ok('подписи к рисунку: 5 позиций по порядку', leg.found.parts.filter(x => x.n).map(x => x.n).join(',') === '1,2,3,4,5', leg.found.parts);
+  const chk = M3.analyze(doc('Прибор', 'Газоанализатор.\n1 Надежно ли затянуты монтажные болты и гайки газоанализатора, проверить\n2 Убедиться, что все соединения выполнены правильно и надёжно\n3 Проверить работу индикации прибора по таблице'), 'gazoanalizator');
+  ok('перечень проверок — не подписи к рисунку', !chk.found.parts.some(x => x.n), chk.found.parts);
+  const m = M3.buildModel(a);
+  ok('модель: версия разбора, конструкция и подписи в описании', m.v === M3.VERSION && m.values.ins.v === 0 && Array.isArray(m.docParts) && Array.isArray(m.picPages));
+  // модель прежней версии пересобирается по документу с тем же id; вид, выбранный вручную, остаётся
+  const old = { id: 'u-old', v: 1, template: 'gazoanalizator', about: 'Создано (вид прибора выбран вручную).', created: 1 };
+  const up = M3.upgrade(old, tm);
+  ok('старая модель обновляется: тот же id, ручной выбор вида сохранён', up && up.id === 'u-old' && up.template === 'gazoanalizator' && up.v === M3.VERSION, up && up.template);
+  ok('модель текущей версии не пересобирается', M3.upgrade(m, tm) === null);
+  // шаблоны: у деталей и неисправностей связи, выражения docKey компилируются
+  for (const id of ['rashodomer-uz', 'rashodomer-vihr', 'rashodomer-termo', 'gazoanalizator', 'datchik-davleniya', 'pdt-koplanarnyj']) {
+    const t = tplOf(id), has = p => t.parts.some(x => (x.group || x.id) === p);
+    ok(`${id}: связи деталей у неисправностей и параметров`, t.faults.every(f => f.parts.every(has)) && t.params.every(p => (p.parts || []).every(has)));
+    ok(`${id}: docKey — правильные выражения`, t.parts.every(x => { try { if (x.docKey) new RegExp(x.docKey, 'iu'); return true; } catch (e) { return false; } }));
+  }
+  // лучи: снизу вверх, у трёх — ±zc
+  ok('boff: 3 луча → −0,5 / 0 / 0,5', [0, 1, 2].map(k => boff(k, 3, 0.5)).join() === '-0.5,0,0.5');
+  ok('boff: 5 лучей — по возрастанию', [0, 1, 2, 3, 4].map(k => boff(k, 5)).every((x, i, a) => !i || x > a[i - 1]));
+  // УЗ: 5 лучей; газ при путях друг над другом выбивает прежде всего верхний путь
+  const sim5 = uzSim(aU.doc ? M3.buildModel(aU) : M3.buildModel(aU)), st5 = uzDefaults(M3.buildModel(aU)); st5.v = 2;
+  ok('УЗ: 5 лучей — 5 путей в расчёте', sim5.step(st5, 0.1, { Dv: 96, phi: 45, zc: 0.5, nb: 5, layout: 0 }).beams.length === 5);
+  st5.faults.add('gas'); let top = 0, low = 0;
+  for (let i = 0; i < 400; i++) { const r = sim5.step(st5, 0.4, { Dv: 96, phi: 45, zc: 0.5, nb: 3, layout: 0 }); if (!r.beams[2].on) top++; if (!r.beams[0].on) low++; }
+  ok('УЗ: газ вверху трубы — верхний путь пропадает чаще нижнего', top > low * 2, [top, low]);
+  // тепловой: расход растёт со скоростью, налёт занижает, обрыв — 0 мА
+  const dT = M3.buildModel(a), simT = termoSim(dT), stT = termoDefaults(dT); stT.tau = 0;
+  const q = v => { stT.v = v; return simT.step(stT, 0.1, { Dp: 150 }); };
+  const r10 = q(10), r20 = q(20);
+  ok('тепловой: массовый расход ∝ скорости, мощность нагрева растёт', near(r20.Qm / r10.Qm, 2, 0.02) && r20.P > r10.P, [r10.Qm, r20.Qm]);
+  ok('тепловой: воздух 10 м/с в DN150 → ρ·v·S', near(r10.Qm, 1.293 * 10 * Math.PI * 0.15 * 0.15 / 4 * 3600, 0.5), r10.Qm);
+  stT.faults.add('dirt'); const rd = q(10); stT.faults.clear();
+  ok('тепловой: налёт занижает расход', rd.Qm < r10.Qm * 0.8, rd.Qm);
+  stT.faults.add('open'); ok('тепловой: обрыв цепи — 0 мА', q(10).I === 0); stT.faults.clear();
+}
+{ // датчик избыточного давления: засор линии застывает весь сигнал
+  const g = JSON.parse(JSON.stringify(dev)); g.signal.gauge = true;
+  const st = defaults(g); st.dp = 200; const sim = createSim(g);
+  for (let t = 0; t < 5; t += 0.016) sim.step(st, 0.016);
+  st.faults.add('clog_H'); sim.step(st, 0.016); st.dp = 400; let r; for (let t = 0; t < 5; t += 0.016) r = sim.step(st, 0.016);
+  ok('датчик давления: засор — показание застыло на 200', near(r.sensed, 200, 0.5), r.sensed);
+}
 console.log(bad ? `\nОшибок: ${bad}` : '\nВсё сходится');
 process.exit(bad ? 1 : 0);

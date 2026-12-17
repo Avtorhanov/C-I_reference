@@ -43,8 +43,23 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   const holds = expr => { if (!expr) return true; try { const nv = numVals(); return !!new Function(...Object.keys(nv), `return (${expr});`)(...Object.values(nv)); } catch (e) { return true; } };
   const generic = !!tpl.sim && tpl.sim !== 'dp';
 
+  // детали по рисункам документа: строка подписи к рисунку («1 Крышка клеммного отсека») → деталь шаблона по её docKey.
+  // Название детали на модели и в подписи — как в документе, со страницей и номером позиции.
+  const legend = (() => {
+    const names = {}, rows = [], keys = [];
+    for (const p of tpl.parts) if (p.docKey) { const pick = p.group || p.id; if (!keys.find(k => k.pick === pick)) { try { keys.push({ pick, re: new RegExp(p.docKey, 'iu') }); } catch (e) {} } }
+    const short = t => { t = t.replace(/\s+/g, ' ').replace(/[\s.;:,–—-]+$/, '').trim(); t = t.length > 60 ? t.slice(0, 58).replace(/\s+\S*$/, '') + '…' : t; return t.charAt(0).toUpperCase() + t.slice(1); };
+    for (const it of dev.docParts || []) {
+      const k = keys.find(k => k.re.test(it.t)), row = Object.assign({}, it, { pick: k ? k.pick : null });
+      rows.push(row);
+      if (k && !names[k.pick] && (it.n || it.t.length <= 40)) names[k.pick] = { name: short(it.t), src: `с. ${it.p}${it.n ? ', поз. ' + it.n : ''}` };
+    }
+    return { names, rows };
+  })();
+  let pics = []; try { pics = JSON.parse(localStorage.getItem('toir-3d-pics-' + dev.id) || '[]') || []; } catch (e) {}
   const viewer = createViewer({ canvas: $('#cv'), labels: $('#labels') });
-  viewer.build(tpl, vals);
+  const rebuild = () => viewer.build(tpl, vals, { names: legend.names });
+  rebuild();
   window.toir3d = viewer;   // для проверки в Playwright: toir3d.triangles
 
   /* ---------- вид ---------- */
@@ -114,6 +129,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   function setupDP() {
   const s = dev.signal, st = defaults(dev), sim = createSim(dev);
   $('#dp').max = (s.url.v * 1.15).toFixed(1); $('#dp').value = st.dp;
+  if (tpl.dpLabel) $('label[for=dp]').firstChild.textContent = tpl.dpLabel + ' ';
   $('#lrv').value = st.lrv; $('#urv').value = st.urv;
   $('#damp').min = s.damping.min; $('#damp').max = 10; $('#damp').value = st.damping;
   $('#U').value = st.U; $('#R').value = st.R;
@@ -149,7 +165,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     const r = sim.step(st, dt); last = r;
     const off = r.state === 'open' || r.state === 'nopower';
     viewer.setSim({
-      defl: r.defl, flow: Math.sqrt(Math.max(0, st.dp) / s.url.v),
+      defl: r.defl, flow: tpl.flowFixed !== undefined ? tpl.flowFixed : Math.sqrt(Math.max(0, st.dp) / s.url.v),
       eqOpen: st.faults.has('eq_open'), plugH: st.faults.has('clog_H'), plugL: st.faults.has('clog_L'),
       lcd: off ? '' : `${r.I.toFixed(2)}\nмА  ${Math.max(0, Math.min(100, r.pct)).toFixed(1)} %`
     });
@@ -201,7 +217,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   let picked = null;
   function renderPart() {
     const p = picked && viewer.info(picked);
-    if (!p) { $('#partBox').innerHTML = '<p class="empty">Коснитесь детали на модели или подписи.</p>'; return; }
+    if (!p) { $('#partBox').innerHTML = '<p class="empty">Коснитесь детали на модели или подписи.</p>' + docHtml(); return; }
     const faults = tpl.faults.filter(f => f.parts.includes(p.id) && holds(f.when));
     const dims = tpl.params.filter(x => x.parts.includes(p.id));
     $('#partBox').innerHTML = `<section class="panel"><h2>Деталь</h2><b style="font-size:18px">${esc(p.name)}</b><p style="margin:8px 0 12px;color:var(--sub);font-size:14px;line-height:1.45">${esc(p.info)}</p>
@@ -210,19 +226,34 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
         <button type="button" class="wide" style="margin-top:10px" data-tab="dims">Изменить размеры</button></section>` : ''}
       ${faults.length ? `<h2 class="cap" style="margin:4px 2px 8px">Неисправности на этой детали</h2>${faults.map(faultCard).join('')}` : ''}`;
   }
+  // рисунки документа и подписи к ним: что из них есть на модели (нажатие — показать деталь)
+  function docHtml() {
+    const rows = legend.rows.filter(r => r.n).slice(0, 40);
+    if (!pics.length && !rows.length) return dev.user ? '<p class="src" style="margin:10px 2px">В тексте документа не нашлось подписей к рисункам устройства — названия деталей по шаблону.</p>' : '';
+    const byPage = new Map(); rows.forEach(r => { if (!byPage.has(r.p)) byPage.set(r.p, []); byPage.get(r.p).push(r); });
+    const names = new Map(viewer.picks().map(x => [x.id, x.name]));
+    return `<section class="panel"><h2>Как в документе</h2>
+      ${pics.map(x => `<figure style="margin:0 0 12px"><img src="${x.src}" alt="" style="width:100%;border-radius:10px;background:#fff"><figcaption class="src">${esc(x.cap || 'Рисунок')} · с. ${x.p}</figcaption></figure>`).join('')}
+      ${[...byPage].map(([pg, rs]) => `<p class="src" style="margin:6px 0 4px">Подписи к рисунку, с. ${pg}:</p>${rs.map(r => `<div class="meta" style="padding:4px 0"><span>${esc(r.n)}  ${esc(r.t)}</span>${r.pick && names.has(r.pick) ? `<button type="button" data-show="${esc(r.pick)}">На модели</button>` : '<b class="mono" style="color:var(--sub)">нет на модели</b>'}</div>`).join('')}`).join('')}
+      <p class="src">Названия деталей на модели взяты из этих подписей. Форма — по шаблону и признакам из текста, это не чертёж.</p></section>`;
+  }
   viewer.onPick = id => { picked = id; renderPart(); if (id) tab('part'); };
+  renderPart();
 
   /* ---------- размеры ---------- */
   $('#dimsAbout').textContent = dev.about;
   function choiceName(p) { if (!p.choice) return valueOf(p); const c = p.choice.find(x => x[0] === Number(valueOf(p))); return c ? c[1] : valueOf(p); }
   function renderDims() {
-    $('#dimList').innerHTML = tpl.params.map(p => {
+    const one = p => {
       const [cls, txt] = statusOf(p);
       if (p.choice) return `<div class="dim3 text"><div class="n"><b>${esc(p.name)}</b><br><span class="tag ${cls === 'nv' ? 'me' : cls}">${cls === 'nv' ? 'по умолчанию · выберите' : esc(txt)}</span></div><select class="num" data-p="${p.id}">${p.choice.map(([v, n]) => `<option value="${v}"${Number(valueOf(p)) === v ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`;
       if (p.text) return `<div class="dim3 text"><div class="n">${esc(p.name)}<br><span class="tag ${cls}">${esc(txt)}</span></div><input class="num" data-p="${p.id}" type="text" value="${esc(valueOf(p))}"></div>`;
       return `<div class="dim3"><div class="s">${esc(p.sym)}</div><div class="n">${esc(p.name)}${p.unit ? ', ' + p.unit : ''}<br><span class="tag ${cls}">${esc(txt)}</span></div>
         <input class="num" data-p="${p.id}" type="number" inputmode="decimal" min="${p.min}" max="${p.max}" step="${p.step || 1}" value="${esc(valueOf(p))}"></div>`;
-    }).join('');
+    };
+    // сначала конструкция (исполнение, корпус, число лучей… — признаки из текста документа), потом размеры
+    const cons = tpl.params.filter(p => p.cons), dims = tpl.params.filter(p => !p.cons);
+    $('#dimList').innerHTML = (cons.length ? `<h2 class="cap" style="margin:6px 2px 8px">Конструкция по документу</h2>${cons.map(one).join('')}<h2 class="cap" style="margin:16px 2px 8px">Размеры</h2>` : '') + dims.map(one).join('');
   }
   renderDims();
   let rebuildT = 0;
@@ -230,19 +261,19 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   $('#dimList').addEventListener('focusout', () => viewer.focus([]));
   $('#dimList').addEventListener('change', e => {
     const p = tpl.params.find(x => x.id === e.target.dataset.p); if (!p) return;
-    if (p.text) { mine[p.id] = e.target.value.trim(); saveMine(); vals = allValues(); renderDims(); return; }
+    if (p.text) { mine[p.id] = e.target.value.trim(); saveMine(); vals = allValues(); if (p.parts && p.parts.length) rebuild(); renderDims(); return; }
     if (p.choice) {
       mine[p.id] = Number(e.target.value); saveMine(); vals = allValues();
-      viewer.build(tpl, vals); renderFaults(); setFault('', false); viewer.focus(p.parts); renderDims();
+      rebuild(); renderFaults(); setFault('', false); viewer.focus(p.parts); renderDims();
       toast(`${p.name}: ${choiceName(p)}.`); return;
     }
     let v = num(e.target.value);
     if (!isFinite(v)) { toast('Нужно число.'); e.target.value = valueOf(p); return; }
     if (v < p.min || v > p.max) { v = Math.min(p.max, Math.max(p.min, v)); toast(`Для шаблона ${p.sym}: от ${p.min} до ${p.max}${p.unit ? ' ' + p.unit : ''}.`); }
     mine[p.id] = v; saveMine(); vals = allValues();
-    clearTimeout(rebuildT); rebuildT = setTimeout(() => { viewer.build(tpl, vals); viewer.setFaultParts([...st.faults].flatMap(id => tpl.faults.find(f => f.id === id)?.parts || [])); viewer.focus(p.parts); renderDims(); }, 150);
+    clearTimeout(rebuildT); rebuildT = setTimeout(() => { rebuild(); viewer.setFaultParts([...st.faults].flatMap(id => tpl.faults.find(f => f.id === id)?.parts || [])); viewer.focus(p.parts); renderDims(); }, 150);
   });
-  $('#dimsReset').addEventListener('click', () => { mine = {}; saveMine(); vals = allValues(); viewer.build(tpl, vals); renderFaults(); renderDims(); toast('Размеры шаблона по умолчанию — не проверено.'); });
+  $('#dimsReset').addEventListener('click', () => { mine = {}; saveMine(); vals = allValues(); rebuild(); renderFaults(); renderDims(); toast('Размеры шаблона по умолчанию — не проверено.'); });
 
   /* ---------- общие кнопки: поиск, показать деталь, переключатели ---------- */
   document.addEventListener('click', e => {
