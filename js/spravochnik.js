@@ -778,7 +778,7 @@
     if (ids) { last.results = last.results.filter(x => ids.has(x.chunk.docId)).slice(0, 20); last.total = last.results.length; }
     const fixed = last.fixes.length ? 'Исправлено: ' + last.fixes.map(f => `<span class="chip fix">${esc(f.from)} → ${esc(f.to)}</span>`).join('') + ' ' : '';
     const kind = last.intents.length ? `<span class="chip kind">раздел: ${esc(last.intents.map(x => x.name).join(', '))}</span>` : '';
-    $('#understood').innerHTML = last.groups.length ? fixed + 'Ищу: ' + last.groups.filter(g => !g.pseudo).map(chip).join('') + kind + `<span>· ${last.total} фрагм. · ${last.ms} мс</span>` : 'В вопросе нет слов для поиска';
+    $('#understood').innerHTML = last.groups.length ? fixed + 'Ищу: ' + last.groups.filter(g => !g.pseudo).map(chip).join('') + kind + `<span class="cnt">${last.total} фрагм. · ${last.ms} мс</span>` : 'В вопросе нет слов для поиска';
     $('#results').innerHTML = last.results.length ? last.results.map((x, i) => {
       const c = x.chunk, d = docs.get(c.docId) || {};
       return `<article class="res" data-i="${i}" tabindex="0"><div class="meta"><span>${esc(c.docName)}</span>${pageBadge(c, x.page)}</div><h3>${esc(title(c))}</h3><p>${x.snippet}</p><span class="sec">${esc([d.section || 'без раздела', d.device].filter(Boolean).join(' · '))}${x.fit === 2 ? ' · подходящий раздел' : ''}</span></article>`;

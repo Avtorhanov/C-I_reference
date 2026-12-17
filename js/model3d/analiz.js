@@ -20,7 +20,7 @@
  * Файл: js/model3d/analiz.js (обычный скрипт: window.Model3D). */
 (function () {
   'use strict';
-  const KEY = 'toir-3d-modeli', VERSION = 2;
+  const KEY = 'toir-3d-modeli', VERSION = 3;   // 3 — 17.12: оглавление не источник, демпфирование диапазоном, подписи без мусора каталога
   const BUILTIN = [{ id: 'rosemount-3051cd', name: 'Rosemount 3051CD', device: 'Rosemount 3051', kind: 'Датчик разности давлений', template: 'pdt-koplanarnyj', builtin: true }];
   const W = '[a-zа-яё0-9_]';   // буква слова (без \w: у кириллицы \w не работает)
 
@@ -77,18 +77,31 @@
     for (let i = 0; i < n; i++) out.push([(doc.pages || [])[i] || '', (doc.ocr || [])[i] || ''].join('\n').replace(/^## /gm, ''));
     return out;
   }
+  // строка оглавления: «12.1 Метод измерения … 52», «2.6 Маркировка . . . . 7» — источником не годится
+  const TOCL = /(?:\.\s?){4,}\s*\d{1,3}\s*$|…{2,}\s*\d{1,3}\s*$/, TOCN = /^\s*\d{1,2}(?:\.\d{1,2}){0,3}\.?\s+[А-ЯЁA-Z][^\n]{2,90}?\s\d{1,3}\s*$/;
+  const tocCache = new Map();
+  function tocPage(pg) {   // страница оглавления: от шести строк «номер раздела … страница»
+    let v = tocCache.get(pg); if (v !== undefined) return v;
+    v = pg.split('\n').filter(l => TOCL.test(l) || TOCN.test(l)).length >= 6;
+    if (tocCache.size > 2000) tocCache.clear(); tocCache.set(pg, v); return v;
+  }
+  // на странице оглавления — и строка раздела без номера страницы (перенос: «18.6 Очистка … насадки (для ⏎ … 60»)
+  const isToc = (pg, line) => TOCL.test(line) || ((TOCN.test(line) || /^\s*\d{1,2}(?:\.\d{1,2}){1,3}\.?\s+[А-ЯЁA-Z]/.test(line)) && tocPage(pg));
   const pageTag = (doc, i) => doc.kind === 'pdf' ? `с. ${i + 1}` : doc.kind === 'image' ? 'текст фото' : 'текст документа';
   // первая строка, где есть ключ и шаблон числа; → { m, i (страница), line }
-  function findLine(pages, key, re, skip) {
+  // span — сколько следующих непустых строк ещё смотреть («…осуществляется от источника питания напряжением: ⏎ 12-42В»)
+  function findLine(pages, key, re, skip, span) {
     for (let i = 0; i < pages.length; i++) {
-      const lines = pages[i].split(/\n/);
+      const lines = pages[i].split(/\n/).filter(l => l.trim());
       for (let k = 0; k < lines.length; k++) {
-        if (!key.test(lines[k])) continue;
+        if (!key.test(lines[k]) || isToc(pages[i], lines[k])) continue;
         // число — в той же строке, а если его там нет, то в следующей (перенос в таблице)
         const two = lines[k] + ' ' + (lines[k + 1] || '');
         if (skip && skip.test(two)) continue;
-        const m = lines[k].match(re) || two.match(re);
-        if (m) return { m, i, line: lines[k].trim().slice(0, 140) };
+        let m = lines[k].match(re), at = k;
+        if (!m && (m = two.match(re))) at = k + 1;   // число — в следующей строке: в источнике видны обе
+        for (let j = 2; !m && j <= (span || 0) && k + j < lines.length; j++) { if (skip && skip.test(lines[k + j])) break; m = lines[k + j].match(re); at = k + j; }
+        if (m) return { m, i, line: (at > k ? lines[k].trim().slice(0, 70) + ' … ' + lines[at].trim() : lines[k].trim()).slice(0, 140) };
       }
     }
     return null;
@@ -140,7 +153,17 @@
     return res;
   }
   const src = (doc, r) => `${pageTag(doc, r.i)}: «${r.line}»`;
-  const findPage = (pages, re) => { for (let i = 0; i < pages.length; i++) { const m = pages[i].match(re); if (m) { const st = pages[i].lastIndexOf('\n', m.index) + 1, en = pages[i].indexOf('\n', m.index + m[0].length); return { i, m, line: pages[i].slice(st, en < 0 ? undefined : en).trim().replace(/\s+/g, ' ').slice(0, 140) }; } } return null; };
+  // первое совпадение не в оглавлении; skip — строка не годится («…место хранения, исключающее образование конденсата»)
+  function findPage(pages, re, skip) {
+    const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
+    for (let i = 0; i < pages.length; i++) for (const m of pages[i].matchAll(g)) {
+      const st = pages[i].lastIndexOf('\n', m.index) + 1, en = pages[i].indexOf('\n', m.index + m[0].length);
+      const raw = pages[i].slice(st, en < 0 ? undefined : en), line = raw.trim().replace(/\s+/g, ' ');
+      if (isToc(pages[i], raw) || (skip && skip.test(line))) continue;
+      return { i, m, line: line.slice(0, 140) };
+    }
+    return null;
+  }
   const cv = (doc, r, v) => ({ v, src: src(doc, r) });   // значение конструкции со строкой-источником
 
   /* ---------- изготовитель и модель — на табличку ---------- */
@@ -159,35 +182,53 @@
     let model = m ? m[0].replace(/-/g, ' ').replace(/\s+/g, ' ').trim() : '';
     if (/^[a-z]+\s?\d/.test(model) && !/t-?mass/i.test(model)) model = model.replace(/^[a-z]+/, s => s.length <= 4 ? s.toUpperCase() : s[0].toUpperCase() + s.slice(1));
     if (/t mass/i.test(model)) model = model.replace(/t mass/i, 't-mass');
+    if (!model) { const q = n.match(/(?<![A-Za-z])([A-Z][a-z]{2,}[A-Za-z]*)\s?(\d)(?![\d.,])/); if (q) model = q[1] + ' ' + q[2]; }   // «Advant2» → Advant 2
     // без цифр в названии — латинское обозначение заглавными (VFD), иначе первое слово с заглавной, кроме вида прибора
     if (!model) { const ws = n.split(' '); model = ws.find(x => /^[A-Z][A-Z0-9-]{1,}$/.test(x)) || ws.find(x => x.length >= 3 && /^[A-ZА-ЯЁ]/.test(x) && !/^(датчик|преобразовател|расходомер|газоанализатор|руководство|вихрев|ультразвук|сигнализатор|термо|тепло)/i.test(x)) || ''; }
     if (best && low(model) === low(best.lab)) model = '';
     if (model) out.model = { v: model.slice(0, 24), src: 'название документа' };
+    else if (best) {   // в названии модели нет («Датчик давления метран») — самое частое «Метран-150», «Rosemount 3051» на первых страницах
+      const cnt = new Map(), re = new RegExp(`(?:${best.re.source})[\\s-]*(\\d{3,4}[A-Za-zА-Я]{0,3})(?![\\d.,])`, 'gi');
+      for (const m of head.matchAll(re)) cnt.set(m[1].toUpperCase(), (cnt.get(m[1].toUpperCase()) || 0) + 1);
+      const top = [...cnt].sort((a, b) => b[1] - a[1])[0];
+      if (top && top[1] >= 2) { const q = findPage(pages.slice(0, 3), new RegExp(`(?:${best.re.source})[\\s-]*${top[0]}`, 'i')); out.model = { v: /^[А-ЯЁ]/.test(best.lab) ? `${best.lab}-${top[0]}` : top[0], src: q ? src(doc, q) : 'первые страницы документа' }; }
+    }
     return out;
   }
 
   /* ---------- подписи к рисункам устройства ---------- */
   // страница с рисунком устройства: заголовок «Конструкция», «Устройство…», «Составные части», «Внешний вид», «Передняя панель»…
   const FIG = /конструкц|устройств[оа]\s+(?:прибор|газоанализ|расходомер|датчик|преобразовател|изделия)|составн[а-яё]+\s+част|функциональн[а-яё]+\s+состав|внешний\s+вид|общий\s+вид|вид\s+устройства|описание\s+изделия|основные\s+(?:части|узлы|элементы)|передняя\s+панель|элементы\s+(?:индикации|управления)|exploded|components/i;
-  const PARTW = /крышк|корпус|фланц|датчик|сенсор|дисплей|индикатор|клавиш|кнопк|клемм|ввод|мембран|фильтр|плат|модул|винт|болт|гайк|шильд|табличк|кронштейн|скоба|насадк|прокладк|штуцер|разъ[её]м|держател|основани|окно|магнит|преобразовател|конвертор|передатчик|приемник|излучател|вентил|трубк|блок/i;
   // пункт подписи начинается с названия детали (а не «Код заказа», «Серийный номер» — это табличка)
-  const PART0 = /^(?:крышк|корпус|фланец|фланц|датчик|сенсор|дисплей|индикатор|клавиш|кнопк|клемм|кабельн|ввод|мембран|фильтр|плат|модул|винт|болт|гайк|шайб|шильд|табличк|кронштейн|скоба|насадк|прокладк|штуцер|разъ|держател|основани|окно|магнит|преобразовател|конвертор|передатчик|приемник|излучател|вентил|трубк|блок|электронн|измерительн|защитн|заземл|трубн|изолирующ|стопорн|светодиод|кольц|уплотн|прибор в сборе|переходник|стойк|опор|smart|чувствительн|разделительн|поле\s)/i;
+  const PART0 = /^(?:крышк|корпус|фланец|фланц|датчик|сенсор|дисплей|индикатор|клавиш|кнопк|клемм|кабельн|ввод|мембран|фильтр|плат|модул|винт|болт|гайк|шайб|шильд|табличк|кронштейн|скоба|насадк|прокладк|штуцер|разъ|держател|основани|окно|магнит|преобразовател|конвертор|передатчик|приемник|излучател|вентил|трубк|блок|электронн|измерительн|защитн|заземл|трубн|изолирующ|стопорн|светодиод|кольц|уплотн|прибор в сборе|переходник|стойк|опор|smart|чувствительн|разделительн|поле\s|влагозащитн|насадк|соединител|коробк|зон[аы]\s|светодиод)/i;
+  // заголовок раздела с рисунком устройства — отдельной короткой строкой, а не слово в тексте («конструкция диафрагмы позволяет…»)
+  const figHead = pg => pg.split('\n').some(l => { const t = l.replace(/^#+\s*/, '').replace(/^(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?|[A-ZА-Я]\.|рис(?:унок|\.)\s*\d+[.\d-]*\s*[–—-]?)\s*/i, '').trim(); return t.length >= 6 && t.length <= 60 && FIG.test(t) && FIG.exec(t).index === 0; });
+  // не деталь: строки таблиц заказа и техданных, переносы, заголовки
+  const NOTPART = /^(?:код|тип|материал|вариант|опци|пример|состояни|размер|диапазон|электромагнитн|часть\s)|■|[‐-]$|\(\s*$|\/\s|\/$|(?:ого|его|ых)$|\s(?:для|и|с|в|на)$/i;
+  const HEADW = /^(?:описание|эксплуатаци|назначени|устройств|технически|общие|введени|монтаж|подключени|обслуживани|часть|раздел|глава)/;
   const STEP = /^(нажмите|откройте|снимите|установите|проверьте|подключите|выберите|введите|отверните|выкрутите|вставьте|закрепите|убедитесь|поверните|ослабьте|затяните|отсоедините|выньте|включите|выключите|подождите|press|remove|open|install|check)/i;
   function docParts(doc, pages) {
     const out = [], seen = new Set();
     pages.forEach((pg, i) => {
-      const fig = FIG.test(pg), items = [];
-      for (const raw of pg.split('\n')) {
-        const line = raw.replace(/\s+/g, ' ').trim();
+      const fig = figHead(pg), items = [], rows = pg.split('\n').map(r => r.replace(/\s+/g, ' ').trim()).filter(Boolean);
+      rows.forEach((line, ri) => {
         // «1 Крышка  2 Дисплей» — несколько пунктов в строке (две колонки подписей)
         for (const m of line.matchAll(/(?:^|\s)(\d{1,2}|[A-F])[.)]?\s+([А-ЯЁA-Z«][^]{1,80}?)(?=\s+(?:\d{1,2}|[A-F])[.)]?\s+[А-ЯЁA-Z«]|$)/g)) {
-          const t = m[2].trim();
-          if (t.split(' ').length > 9 || STEP.test(t) || /\.{4,}|\s\d{1,3}$/.test(t)) continue;   // шаги, оглавление
+          let t = m[2].trim();
+          // подпись с переносом: «Держатель с блоком электроники (и опциональной ⏎ релейной платой)»
+          if ((t.match(/\(/g) || []).length > (t.match(/\)/g) || []).length) {
+            let x = t; for (let j = ri + 1; j < rows.length && j <= ri + 3 && /^[а-яёa-z0-9\/]/.test(rows[j]); j++) { x += ' ' + rows[j]; if (/\)/.test(rows[j])) break; }
+            t = /\)/.test(x.slice(t.length)) && x.length <= 90 ? x.replace(/\(\s+/g, '(').replace(/\s+\//g, '/') : t.replace(/\s*\([^)]*$/, '');
+          }
+          if (!t || t.split(' ').length > 9 || STEP.test(t) || /^[А-ЯЁ][а-яё]+ите\s/.test(t) || /\.{4,}|\s\d{1,3}$/.test(t)) continue;   // шаги, оглавление
           if (/^\d+$/.test(m[1]) && +m[1] > 40) continue;
           if (FIG.test(t) && t.length < 40) continue;                                              // заголовок «3 Описание изделия»
+          if (/^[A-F]$/.test(m[1]) && /часть\s*$/i.test(line.slice(0, m.index + 1))) continue;           // «Часть B Электронный конвертор»
           items.push({ n: m[1], t });
         }
-      }
+      });
+      // один номер дважды («2 Описание» — заголовок и «2 Скоба» — подпись): остаётся то, что начинается с названия детали
+      for (let j = items.length - 1; j >= 0; j--) if (HEADW.test(low(items[j].t)) && items.some((x, q) => q !== j && x.n === items[j].n && PART0.test(low(x.t)))) items.splice(j, 1);
       // принимаем подписи, если это легенда (1, 2, 3 подряд) и в ней есть названия деталей
       let nums = new Set(items.filter(x => /^\d+$/.test(x.n)).map(x => +x.n));
       // номер страницы в колонтитуле («14 Endress+Hauser») — одиночный номер, равный номеру страницы
@@ -201,12 +242,17 @@
         out.push({ p: i + 1, n: x.n, t: x.t.slice(0, 90), f: fig ? 1 : 0 });
       }
       // подписи на рисунке без номеров (выноски): короткие строки с названием детали на странице «Конструкция/Состав»
-      if (fig) for (const raw of pg.split('\n')) {
-        const t = raw.replace(/\s+/g, ' ').trim();
-        if (t.length < 4 || t.length > 40 || !/^[А-ЯЁA-Z]/.test(t) || /[.:;]$/.test(t) || /^\d/.test(t) || t.split(' ').length > 5 || !PARTW.test(t)) continue;
-        const k = i + '|' + low(t); if (seen.has(k)) continue; seen.add(k);
+      if (fig) rows.forEach((row, ri) => {
+        let t = row.replace(/^#+\s*/, '');
+        // выноска в две строки: «Электронный ⏎ модуль», «Влагозащитная ⏎ насадка»
+        const nx = rows[ri + 1] || '';
+        if (t.split(' ').length <= 2 && /^[а-яё][а-яё-]{2,}(?:\s[а-яё-]+)?$/.test(nx) && nx.length <= 20) t += ' ' + nx;
+        if (t.length < 4 || t.length > 40 || !/^[А-ЯЁA-Z]/.test(t) || /[.:;,]$/.test(t) || /^\d/.test(t) || t.split(' ').length > 5 || NOTPART.test(t)) return;
+        // название детали — в первых словах («Влагозащитная насадка», «OLED дисплей», «Стопорный винт»)
+        if (!low(t).split(' ').slice(0, 3).some(w => PART0.test(w))) return;
+        const k = i + '|' + low(t); if (seen.has(k)) return; seen.add(k);
         out.push({ p: i + 1, n: '', t, f: 1 });
-      }
+      });
     });
     return out.slice(0, 90);
   }
@@ -277,9 +323,9 @@
     },
     'datchik-davleniya'(doc, pages) {
       const c = {};
-      let r = findLine(pages, /процесс|технологическ|штуцер|присоедин/i, /(M\s?20\s?[×x]\s?1[.,]5|G\s?1\/2|1\/2\s?[–-]?\s?14\s?NPT|1\/2\s?NPT|1\/4\s?NPT|фланц[а-яё]*\s+(?:с\s+)?мембран|мембранн[а-яё]+\s+разделител)/i);
+      let r = findLine(pages, /процесс|технологическ|штуцер|присоедин/i, /([MМ]\s?20\s?[×xх]\s?1[.,]5|G\s?1\/2|1\/2\s?[–-]?\s?14\s?NPT|1\/2\s?NPT|1\/4\s?NPT|фланц[а-яё]*\s+(?:с\s+)?мембран|мембранн[а-яё]+\s+разделител)/i, /переходник|монтажн[а-яё]+\s+част|ниппел/i);
       if (r) { const t = low(r.m[1]); c.conn = { v: /npt/.test(t) ? 1 : /фланц|мембран/.test(t) ? 2 : 0, src: `${pageTag(doc, r.i)}: «${r.line}»` }; }
-      const twoCh = findPage(pages, /клеммн[а-яё]+\s+отсек|отсек[а-яё]*\s+электрон|двухкамерн/i), din = findPage(pages, /din\s*43650|en\s*175301|штепсельн[а-яё]+\s+разъ/i);
+      const twoCh = findPage(pages, /клеммн[а-яё]+\s+отсек|отсек[а-яё]*\s+электрон|двухкамерн|закрыт[а-яё]*\s+крышками\s+\d+\s*,\s*\d+|крышк[а-яё]*\s+со\s+стороны\s+клеммн/i), din = findPage(pages, /din\s*43650|en\s*175301|штепсельн[а-яё]+\s+разъ/i);
       if (din && !twoCh && count(pages.join('\n'), /din\s*43650|en\s*175301|штепсельн/gi) >= 3) c.hous = cv(doc, din, 1); else if (twoCh) c.hous = cv(doc, twoCh, 0);
       r = findPage(pages, /индикатор|жки|дисплей|lcd/i); if (r) c.ind = cv(doc, r, 1);
       return c;
@@ -299,8 +345,12 @@
     const f = {};
     let r = findPage(pages, /метод[a-zа-яё ]{0,30}времени\s+прохождени|разност[a-zа-яё]*\s+времени\s+прохождени|времени\s+прохождени|ультразвуков[а-яё]+\s+лучей/i); if (r) f.principle = { src: src(doc, r) };
     r = findPage(pages, /V\s*m\s*=\s*G\s*k|Gk\s*[×x*]|v\s+GK\s+t/i); if (r) f.formula = { src: pageTag(doc, r.i) };
-    r = findPage(pages, /скорост[a-zа-яё]*\s+потока\s*(?:от\s*)?(\d+[.,]?\d*)\s*[-–…]\s*(\d+[.,]?\d*)\s*м\/с/i) || findPage(pages, /(\d+[.,]?\d*)\s*м\/с\s*[≤<]=?\s*v\s*[≤<]=?\s*(\d+[.,]?\d*)\s*м\/с/i);
+    r = findPage(pages, /скорост[a-zа-яё]*\s+потока\s*(?:от\s*)?(\d+[.,]?\d*)\s*[-–…]\s*(\d+[.,]?\d*)\s*м\/с/i) || findPage(pages, /(\d+[.,]?\d*)\s*м\/с\s*(?:[≤<]=?)?\s*v\s*(?:[≤<]=?)?\s*(\d+[.,]?\d*)\s*м\/с/i);   // знаки ≤ шрифтом-символом в тексте теряются
     if (r) { const a = num(r.m[1]), b = num(r.m[2]); if (a > 0 && b > a && b < 100) { f.vmin = { v: a, src: src(doc, r) }; f.vmax = { v: b, src: src(doc, r) }; } }
+    if (!f.vmin) {   // «Qмин … (v мин = 0,5 м/с)», «Q макс … (v макс = 20 м/с)»
+      const a = findPage(pages, /v\s*мин\s*=\s*(\d+[.,]?\d*)\s*м\/с/i), b = findPage(pages, /v\s*макс\s*=\s*(\d+[.,]?\d*)\s*м\/с/i);
+      if (a && b && num(b.m[1]) > num(a.m[1]) && num(b.m[1]) < 100) { f.vmin = { v: num(a.m[1]), src: src(doc, a) }; f.vmax = { v: num(b.m[1]), src: src(doc, b) }; }
+    }
     r = findPage(pages, /(?:постоянн[a-zа-яё]+\s+времени|время\s+интегрирован)[\s\S]{0,220}?(\d+[.,]\d+)\s*(?:до|[-–…]|\.\.\.)\s*(\d+[.,]?\d*)\s*(?:сек|с(?![а-яё]))/i); if (r) f.tau = { min: num(r.m[1]), max: num(r.m[2]), src: src(doc, r) };
     const msg = (re, def) => { const q = findPage(pages, re); return q ? { v: q.m[0].replace(/\s+/g, ' ').trim(), src: src(doc, q) } : { v: def, src: '' }; };
     f.msg = { empty: msg(/ПУСТАЯ\s+ТРУБА|ТРУБА\s+ПУСТА|EMPTY\s+PIPE/, 'пустая труба'), open: msg(/ОБРЫВ_СЕНС|РАЗРЫВ(?=\s|$)|OPEN\s+CIRC/m, 'обрыв сенсора'), unrel: msg(/НЕДОСТ[ОO]?ВЕРН[ОO]?|UNRELIABLE/, 'недостоверно'), over: msg(/РАСХОД\s*>\s*МАКС|FLOW\s*>\s*MAX/, 'расход больше максимума') };
@@ -321,7 +371,7 @@
       const q = findPage(pages, re); if (q) { const a = num(q.m[1]), b = num(q.m[2]); if (b > a && b < 200) { rng[k] = [a, b]; f.rangeSrc = src(doc, q); } }
     }
     if (Object.keys(rng).length) f.ranges = rng;
-    r = findPage(pages, /демпфир[^\n]{0,60}?(\d+[.,]?\d*)\s*(?:с|сек)(?![а-яё])/i); if (r) f.tau = { v: num(r.m[1]), src: src(doc, r) };
+    const tv = dampTau(doc, pages); if (tv) f.tau = tv;
     f.faults = {};
     r = findPage(pages, /зонд[^\n]{0,80}МОм|МОм[^\n]{0,80}зонд/i); if (r) f.faults.probe_r = src(doc, r);
     r = findPage(pages, /заедани/i); if (r) f.faults.stuck = src(doc, r);
@@ -334,10 +384,19 @@
     let r = findPage(pages, /термическ[а-яё]*\s+дисперс|thermal\s+dispersion|принцип[а-яё]*\s+измерени[а-яё]*[^\n]{0,60}(?:тепл|термич)/i); if (r) f.principle = { src: 'Принцип в документе: ' + src(doc, r) };
     r = findPage(pages, /(?:высок[а-яё]+\s+скорост[а-яё]+[^\n]{0,30}|>\s*)(\d{2,3})\s*м\/с/i); if (r) f.vhigh = { v: num(r.m[1]), src: src(doc, r) };
     r = findPage(pages, /загрязн[а-яё]+\s+газ|насыщенн[а-яё]+\s+или\s+загрязн/i); if (r) f.faults.dirt = src(doc, r);
-    r = findPage(pages, /конденсат/i); if (r) f.faults.cond = src(doc, r);
+    r = findPage(pages, /конденсат/i, /хранени|транспортир/i); if (r) f.faults.cond = src(doc, r);
     r = findPage(pages, /прям[а-яё]+\s+участ|входн[а-яё]+\s+участ/i); if (r) f.faults.short = src(doc, r);
-    r = findPage(pages, /демпфир[^\n]{0,60}?(\d+[.,]?\d*)\s*(?:с|сек)(?![а-яё])/i); if (r) f.tau = { v: num(r.m[1]), src: src(doc, r) };
+    const tv = dampTau(doc, pages); if (tv) f.tau = tv;
     return f;
+  }
+  // демпфирование: одно число — это и есть значение; диапазон настройки («0 до 999,9 с») — не значение:
+  // берётся 1 с в пределах диапазона с пометкой (раньше бралась верхняя граница — 999,9 с, показания стояли)
+  function dampTau(doc, pages) {
+    const r = findPage(pages, /демпфир[^\n]{0,60}?(?:(\d+[.,]?\d*)\s*(?:с\s*)?(?:до|…|\.\.\.|[-–—])\s*)?(\d+[.,]?\d*)\s*(?:с|сек)(?![а-яё])/i);
+    if (!r) return null;
+    const b = num(r.m[2]);
+    if (r.m[1] != null) { const a = num(r.m[1]); if (!(b > a)) return null; const v = Math.min(Math.max(1, a), b); return { v, min: a, max: b, src: `${src(doc, r)} — настраивается в этих пределах; ${fmt(v)} с — по умолчанию, не проверено` }; }
+    return b > 0 && b <= 100 ? { v: b, src: src(doc, r) } : null;
   }
   /* ---------- газоанализатор ---------- */
   function extractGaz(doc, pages, text) {
@@ -368,7 +427,7 @@
       }
       return null;
     };
-    f.currents = { nosensor: cur(/нет\s+связи\s+с\s+сенсором|обрыв\s+датчика/, v => v > 0 && v < 4), over: cur(/превышени[a-zа-яё]*\s+диапазон[a-zа-яё]*/, v => v > 20 && v < 24) };
+    f.currents = { nosensor: cur(/нет\s+связи\s+с\s+сенсором|обрыв\s+датчика|неисправность\s+прибора/, v => v > 0 && v < 4), over: cur(/превышени[a-zа-яё]*\s+(?:измерительн[a-zа-яё]+\s+)?диапазон[a-zа-яё]*(?:\s+показаний)?|превышени[a-zа-яё]*\s+максимальн[a-zа-яё]*/, v => v > 20 && v < 24) };
     f.t90 = {};
     r = findPage(pages, /T\s?0[,.]9|T90|время\s+установлени/i);
     if (r) {
@@ -387,7 +446,7 @@
   const EXTRACT = { 'pdt-koplanarnyj': (d, p, t) => extract(d, p, t), 'datchik-davleniya': (d, p, t) => extract(d, p, t), 'rashodomer-uz': extractUz, 'rashodomer-vihr': extractVihr, 'rashodomer-termo': extractTermo, 'gazoanalizator': extractGaz };
 
   // числа из текста документа со страницами — датчики давления и разности давлений
-  const NOTURL = /атмосферн|перегрузк|статическ|разрушающ|минус\s+\d/i;   // это не верхний предел измерений
+  const NOTURL = /атмосферн|перегрузк|статическ|разрушающ|минус\s+\d|в\s+линии|line\s+pressure|%\s*(?:от\s+)?(?:впи|url)|погрешн|влияни/i;   // это не верхний предел измерений («±0,05 % ВПИ / 1000 фунтов… для давления в линии»)
   function extract(doc, pages) {
     const f = {};
     // верхний предел измерений: «ВПИ», «верхний предел», «диапазон измерений … 0 … 250 кПа», URL
@@ -399,7 +458,7 @@
       if (v > 0 && v < 1e6) f.url = { v, unit: u ? u[0] : r.m[2], src: `${pageTag(doc, r.i)}: «${r.line}»` };
     }
     // питание: «10,5 … 42,4 В», «от 12 до 36 В»
-    r = findLine(pages, /питани|supply|напряжени[a-zа-яё0-9_]*\s+(питан|источник)/i, /(\d{1,2}[.,]?\d?)\s*(?:В\s*)?(?:…|\.\.\.|–|—|-|до)\s*(\d{2}[.,]?\d?)\s*(?:В|V|в(?![а-яё]))/);
+    r = findLine(pages, /питани|supply|напряжени[a-zа-яё0-9_]*\s+(питан|источник)/i, /(\d{1,2}[.,]?\d?)\s*(?:В\s*)?(?:…|\.\.\.|–|—|-|до)\s*(\d{2}[.,]?\d?)\s*(?:В|V|в(?![а-яё]))/, null, 4);
     if (r) { const a = num(r.m[1]), b = num(r.m[2]); if (a >= 5 && a < b && b <= 60) f.supply = { min: a, max: b, src: `${pageTag(doc, r.i)}: «${r.line}»` }; }
     // сопротивление нагрузки: «Rmax = 43,5 × (U − 10,5)»
     r = findLine(pages, /[rр]\s*(max|макс|н)|сопротивлени[a-zа-яё0-9_]*\s+нагрузк|load/i, /(\d{2,3}[.,]\d+)\s*[×x*·]\s*\(\s*[UVН][a-zа-яё0-9_]*\s*[−–-]\s*(\d{1,2}[.,]?\d*)\s*\)/);
@@ -410,20 +469,29 @@
       const lines = pages[i].split('\n');
       for (let k = 0; k < lines.length && !f.alarm; k++) {
         if (!alarmKey.test(lines[k])) continue;
-        const ln = lines.slice(k, k + 3).join(' ');
-        const ns = (ln.match(/\d{1,2}[.,]\d{1,2}/g) || []).map(num);
+        // таблица «Уровень аварии: низкий ≤ 3,6 мА, высокий ≥ 23 мА» — числа в следующих непустых строках
+        const ln = lines.slice(k, k + 12).filter(l => l.trim()).slice(0, 6).join(' ');
+        const ns = (ln.match(/\d{1,2}[.,]\d{1,2}|[≥≤>]\s*\d{2}(?=\s*мА)/g) || []).map(x => num(x.replace(/[≥≤>]/, '')));
         const lo = ns.find(x => x >= 3.4 && x <= 3.95), hi = ns.find(x => x >= 20.6 && x <= 23.5);
-        if (lo && hi) f.alarm = { lo, hi, namur: /namur/i.test(ln) || (lo === 3.6 && hi === 22.5), src: `${pageTag(doc, i)}: «${lines[k].trim().slice(0, 140)}»` };
+        if (lo && hi) f.alarm = { lo, hi, namur: /namur/i.test(ln) || (lo === 3.6 && hi === 22.5), src: `${pageTag(doc, i)}: «${ln.replace(/\s+/g, ' ').trim().slice(0, 140)}»` };
       }
     }
     // демпфирование: «0 … 60 с»
     r = findLine(pages, /демпфир|damping|постоянн[a-zа-яё0-9_]+\s+времени/i, /(\d{1,2}[.,]?\d*)\s*(?:с\s*)?(?:…|\.\.\.|–|—|-|до)\s*(\d{1,3}[.,]?\d*)\s*(?:с(?![а-яё])|сек|s\b)/i);
     if (r) { const a = num(r.m[1]), b = num(r.m[2]); if (a >= 0 && b > a && b <= 200) f.damping = { min: a, max: b, src: `${pageTag(doc, r.i)}: «${r.line}»` }; }
+    // «Значение времени выбирается из ряда: 0,045; 0,5; … 40с» — рядом (на той же или прошлой странице) демпфирование / усреднение
+    if (!f.damping) for (let i = 0; i < pages.length && !f.damping; i++) {
+      const m = pages[i].match(/из\s+ряда\s*:?\s*(\d+[.,]?\d*)((?:\s*;\s*\d+[.,]?\d*)+)\s*(?:с(?![а-яё])|сек)/i);
+      if (!m || !/демпфир|усреднени/i.test((pages[i - 1] || '').slice(-600) + pages[i].slice(0, m.index))) continue;
+      const a = num(m[1]), b = num(m[2].split(';').pop());
+      const st = pages[i].lastIndexOf('\n', m.index) + 1, en = pages[i].indexOf('\n', m.index);
+      if (b > a && b <= 200) f.damping = { min: a, max: b, src: `${pageTag(doc, i)}: «${pages[i].slice(st, en < 0 ? undefined : en).trim().slice(0, 140)}»` };
+    }
     // минимальная шкала
     r = findLine(pages, /минимальн[a-zа-яё0-9_]+\s+(шкал|диапазон|предел)|min[a-zа-яё0-9_]*\s+span/i, new RegExp('(\\d[\\d\\s]*[.,]?\\d*)\\s*' + UNIT_RE, 'i'));
     if (r && f.url) { const v = num(r.m[1]), u = UNITS[r.m[2].toLowerCase()]; const uu = UNITS[Object.keys(UNITS).find(k => UNITS[k][0] === f.url.unit)] || null; if (v > 0 && u && uu) { const vv = v * u[1] / uu[1]; if (vv < f.url.v) f.minSpan = { v: +vv.toPrecision(4), src: `${pageTag(doc, r.i)}: «${r.line}»` }; } }
     // присоединения: к процессу и кабельный ввод (резьба)
-    const thread = /(\d\/\d\s?[–-]\s?\d{2}\s?NPT|M\s?20\s?[×x]\s?1[.,]5|G\s?1\/2|1\/2\s?NPT|1\/4\s?NPT)/i;
+    const thread = /(\d\/\d\s?[–-]\s?\d{2}\s?NPT|[MМ]\s?20\s?[×xх]\s?1[.,]5|G\s?1\/2|1\/2\s?NPT|1\/4\s?NPT)/i;
     r = findLine(pages, /процесс|process|технологическ[a-zа-яё0-9_]+\s+присоедин|фланц/i, thread); if (r) f.conn = { v: r.m[1].replace(/\s/g, ''), src: `${pageTag(doc, r.i)}` };
     r = findLine(pages, /кабел|conduit|электрическ[a-zа-яё0-9_]+\s+(ввод|подключ)|cable/i, thread); if (r) f.elec = { v: r.m[1].replace(/\s/g, ''), src: `${pageTag(doc, r.i)}` };
     // межосевое расстояние входов
@@ -488,7 +556,10 @@
   // описание прибора для 3d.html — в том же виде, что js/model3d/pribory/*.json
   const NV = 'не проверено — в тексте документа не найдено';
   function buildModel(a) {
-    const d = a.doc, f = a.found, name = (d.device || d.name).trim();
+    // название модели: прибор из справочника, иначе изготовитель и модель из документа («Dräger Polytron 8310»), иначе имя файла
+    const f = a.found, mk = f.cons && f.cons.maker && f.cons.maker.v, md = f.cons && f.cons.model && f.cons.model.v;
+    const d = a.doc, f0 = (d.device || '').trim(), fromName = f.cons && f.cons.model && f.cons.model.src === 'название документа';
+    const name = f0 || (mk && md && fromName ? (low(md).includes(low(mk)) ? md : mk + ' ' + md) : d.name.trim());
     const base = {
       id: 'u-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), v: VERSION,
       name, device: d.device || d.name, maker: (f.cons && f.cons.maker && f.cons.maker.v) || '', template: a.template, card: '', doc: d.name, docId: d.id, created: Date.now(), user: true, manual: !!a.manual,

@@ -61,12 +61,15 @@ export function uzSim(dev) {
     if (empty) { state = 'alarm'; msg = s.msg.empty; notes.push(`Ошибка на всех путях, расход нулевой — ${s.msg.empty}.`); }
     else if (st.faults.has('sens_open')) { msg = s.msg.open; notes.push(`Путь ${openIx + 1} не меряет — ${s.msg.open}. Расход по оставшимся путям — поведение типовое, в документе не описано.`); }
     if (gas && !empty) { state = 'warn'; msg = msg || s.msg.unrel; notes.push(stacked && nb > 1 ? `Газ вверху трубы: верхний путь ${nb} пропадает, показания скачут.` : 'Газ в жидкости: сигналы на путях пропадают, показания скачут.'); }
-    if (!empty && Math.abs(Q) > 2 * st.qmax) { state = 'warn'; msg = s.msg.over; notes.push(`Расход больше 2 × Qмакс — ${s.msg.over}.`); }
+    // выше шкалы: ток упирается в 20 мА, конвертор пишет сообщение о превышении (текст — из документа; с какого расхода оно
+    // появляется и уровень тока насыщения — не проверено, на модели — сразу выше Qмакс)
+    const over = !empty && Math.abs(Q) > st.qmax * 1.001;
+    if (over) { if (state === 'ok') state = 'range'; msg = msg || s.msg.over; notes.push(`Расход ${fmt(Math.abs(Q), 1)} м³/ч больше шкалы Qмакс ${fmt(st.qmax, 1)} м³/ч — ток упёрся в 20 мА, сообщение «${s.msg.over}». Порог сообщения и ток насыщения — не проверено.`); }
     if (Q < 0 && !empty) notes.push('Обратный поток: расходомер меряет в обоих направлениях, что выдаёт токовый выход при обратном потоке — по настройке направления, на модели 4 мА (не проверено).');
     const f = clamp(Q / st.qmax, 0, 1.0);
     const I = empty ? 4 : 4 + 16 * f;    // при пустой трубе расход нулевой → 4 мА (ток ошибки — не проверено)
     if (!empty && Math.abs(st.v) > 0 && Math.abs(st.v) < s.vmin.v) notes.push(`Скорость меньше ${fmt(s.vmin.v, 2)} м/с — погрешность больше (${s.vmin.src}).`);
-    return { Q, vm: pv, I, beams, state, msg, notes, area };
+    return { Q, vm: pv, I, beams, state, msg, notes, area, over };
   }
   return { step };
 }
@@ -176,3 +179,19 @@ export function termoSim(dev) {
   return { step };
 }
 
+
+/* ---------- сужающее устройство: давление вдоль трубы и связь расхода с перепадом (для наглядности, без DOM) ----------
+ * Профиль — схема по качественной картине ISO 5167: давление начинает падать перед диафрагмой (поток разгоняется к
+ * отверстию), минимум — в сжатом сечении струи около 0,5·D за диафрагмой, дальше давление восстанавливается к ~6·D, но
+ * не целиком: безвозвратная потеря Δω/ΔP ≈ 1 − β^1,9 (ISO 5167-2, оценка для диафрагмы). Для своего прибора — не проверено.
+ * xD — расстояние от диафрагмы в диаметрах трубы (поток в +x); результат — 1 до диафрагмы, 0 в сжатом сечении. */
+const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+export const VENA_D = 0.5;                                 // сжатое сечение, в D за диафрагмой (схема)
+export function dpLoss(beta) { return clamp(1 - Math.pow(clamp(beta, 0.1, 0.9), 1.9), 0, 1); }
+export function dpProfile(xD, beta = 0.6) {
+  if (xD <= -0.3) return 1;
+  if (xD <= VENA_D) return 1 - smooth((xD + 0.3) / (VENA_D + 0.3));
+  return (1 - dpLoss(beta)) * smooth((xD - VENA_D) / (6 - VENA_D));
+}
+// расход по перепаду: Q / Qмакс = √(ΔP / ΔPмакс) — ΔPмакс отвечает Qмакс (верхний предел шкалы по перепаду)
+export function qFromDp(dp, dpMax) { return dpMax > 0 ? Math.sqrt(Math.max(0, dp) / dpMax) : 0; }

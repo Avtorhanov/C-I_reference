@@ -37,7 +37,7 @@ ok('уравнительный открыт → 4 мА', near(run(st => { st.fau
   ok('демпфирование 0,4 с → ~63 % через 0,4 с', near(r.pct, 63.2, 1.5), r.pct);
 }
 ok('шкала меньше минимальной — предупреждение', checkRange(dev, 0, 3).length > 0);
-ok('у каждой неисправности шаблона есть деталь', tpl.faults.every(f => f.parts.every(p => tpl.parts.some(x => (x.group || x.id) === p))));
+ok('у каждой неисправности шаблона есть деталь', tpl.faults.every(f => f.parts.every(p => tpl.parts.some(x => (x.group || x.id) === p.split('#')[0]))));
 ok('у каждого параметра есть деталь', tpl.params.every(p => p.parts.every(id => tpl.parts.some(x => (x.group || x.id) === id))));
 
 // ---------- расходомеры и газоанализатор: вид по тексту документа и расчёт ----------
@@ -57,7 +57,7 @@ ok('документ без признаков → выбрать вручную
 ok('выбор вручную строит модель', M3.analyze(doc('Прочее', 'Инструкция по охране труда.'), 'gazoanalizator').ok);
 for (const id of ['rashodomer-uz', 'rashodomer-vihr', 'gazoanalizator']) {
   const t = tplOf(id);
-  ok(`${id}: у неисправностей есть детали`, t.faults.every(f => f.parts.every(p => t.parts.some(x => (x.group || x.id) === p))));
+  ok(`${id}: у неисправностей есть детали`, t.faults.every(f => f.parts.every(p => t.parts.some(x => (x.group || x.id) === p.split('#')[0]))));
   ok(`${id}: у параметров есть детали`, t.params.every(p => p.parts.every(q => t.parts.some(x => (x.group || x.id) === q))));
 }
 { // ультразвук: v = 2 м/с, D2 = 96 мм → Q = 52,1 м³/ч; по потоку быстрее
@@ -70,6 +70,10 @@ for (const id of ['rashodomer-uz', 'rashodomer-vihr', 'gazoanalizator']) {
   ok('УЗ: обрыв сенсора — канал 2 выключен, расход тот же', !r.beams[1].on && near(r.Q, 52.1, 0.3) && /ОБРЫВ_СЕНС/.test(r.msg), r.msg);
   st.faults.clear(); st.faults.add('empty'); r = sim.step(st, 0.05, vals);
   ok('УЗ: пустая труба — расход 0, сообщение из документа', near(r.Q, 0) && /ТРУБА ПУСТА/.test(r.msg), r.msg);
+  st.faults.clear(); st.v = 16; for (let i = 0; i < 5; i++) r = sim.step(st, 0.05, vals);
+  ok('УЗ: выше шкалы — 20 мА, состояние «выше шкалы» и сообщение', near(r.I, 20) && r.state === 'range' && r.over && !!r.msg, [r.I, r.state, r.msg]);
+  st.v = 2; for (let i = 0; i < 5; i++) r = sim.step(st, 0.05, vals);
+  ok('УЗ: в шкале — норма, без сообщения', r.state === 'ok' && !r.msg, [r.state, r.msg]);
 }
 { // вихревой: f = St·v/d
   const dev = M3.buildModel(aV), st = vihrDefaults(dev), sim = vihrSim(dev), vals = { dv: 100, db: 28 };
@@ -129,7 +133,7 @@ import { termoDefaults, termoSim, boff } from '../js/model3d/sim/raschet.js';
   ok('модель текущей версии не пересобирается', M3.upgrade(m, tm) === null);
   // шаблоны: у деталей и неисправностей связи, выражения docKey компилируются
   for (const id of ['rashodomer-uz', 'rashodomer-vihr', 'rashodomer-termo', 'gazoanalizator', 'datchik-davleniya', 'pdt-koplanarnyj']) {
-    const t = tplOf(id), has = p => t.parts.some(x => (x.group || x.id) === p);
+    const t = tplOf(id), has = p => t.parts.some(x => (x.group || x.id) === String(p).split('#')[0]);   // «pp#1» — деталь из повтора
     ok(`${id}: связи деталей у неисправностей и параметров`, t.faults.every(f => f.parts.every(has)) && t.params.every(p => (p.parts || []).every(has)));
     ok(`${id}: docKey — правильные выражения`, t.parts.every(x => { try { if (x.docKey) new RegExp(x.docKey, 'iu'); return true; } catch (e) { return false; } }));
   }
@@ -159,5 +163,27 @@ import { termoDefaults, termoSim, boff } from '../js/model3d/sim/raschet.js';
   st.faults.add('clog_H'); sim.step(st, 0.016); st.dp = 400; let r; for (let t = 0; t < 5; t += 0.016) r = sim.step(st, 0.016);
   ok('датчик давления: засор — показание застыло на 200', near(r.sensed, 200, 0.5), r.sensed);
 }
+
+// ---------- сужающее устройство: профиль давления и Q ~ √ΔP (наглядность 3D, 17.12) ----------
+{
+  const { dpProfile, dpLoss, qFromDp, VENA_D } = await import('../js/model3d/sim/raschet.js');
+  ok('Q ~ √ΔP: четверть перепада — половина расхода', near(qFromDp(155.4, 621.6), 0.5, 1e-9));
+  ok('Q ~ √ΔP: вдвое больше расход — вчетверо больше перепад', near(qFromDp(4, 1) / qFromDp(1, 1), 2, 1e-9));
+  ok('перепад 0 и отрицательный — расход 0', qFromDp(0, 10) === 0 && qFromDp(-3, 10) === 0);
+  ok('до диафрагмы давление полное', dpProfile(-2, 0.6) === 1);
+  ok('минимум давления — в сжатом сечении', dpProfile(VENA_D, 0.6) === 0 && dpProfile(0, 0.6) > 0 && dpProfile(1, 0.6) > 0);
+  ok('потеря 1 − β^1,9: β 0,6 → 0,62', near(dpLoss(0.6), 0.621, 0.002), dpLoss(0.6));
+  ok('давление восстанавливается не целиком', near(dpProfile(10, 0.6), 1 - dpLoss(0.6), 1e-9) && dpProfile(10, 0.6) < 1);
+  let mono = true; for (let x = -0.3; x < VENA_D; x += 0.01) if (dpProfile(x + 0.01, 0.6) > dpProfile(x, 0.6) + 1e-12) mono = false;
+  ok('от диафрагмы до сжатого сечения давление только падает', mono);
+}
+
+// ---------- принцип работы: шаги шаблонов ссылаются на свои детали ----------
+for (const id of ['pdt-koplanarnyj', 'datchik-davleniya', 'rashodomer-uz', 'rashodomer-vihr', 'rashodomer-termo', 'gazoanalizator']) {
+  const t = JSON.parse(readFileSync(new URL(`../js/model3d/shablony/${id}.json`, import.meta.url))), ids = new Set(t.parts.map(x => x.group || x.id));
+  const miss = (t.principle || []).flatMap(st => [...st.focus, ...(st.ctx || []), ...(st.hl || [])].filter(x => !ids.has(x)).map(x => st.t + ': ' + x));
+  ok(`${id}: шаги «Принцип работы» есть и ссылаются на детали шаблона`, (t.principle || []).length >= 2 && !miss.length, miss);
+}
+
 console.log(bad ? `\nОшибок: ${bad}` : '\nВсё сходится');
 process.exit(bad ? 1 : 0);

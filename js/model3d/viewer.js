@@ -23,6 +23,18 @@
  * код свой. three.js r170 лежит в js/vendor/three — без сети. */
 import * as THREE from '../vendor/three/three.module.min.js';
 import { OrbitControls } from '../vendor/three/OrbitControls.js';
+import { dpProfile, dpLoss, VENA_D } from './sim/raschet.js';
+
+/* Единая палитра всех шаблонов (17.12): по цвету видно, что это за часть, в любом приборе.
+ * среда — голубой; давление выше («+») — оранжевый, ниже («−») — синий; металл — серый; чувствительный элемент — янтарный;
+ * заполняющая жидкость — масло; электроника — зелёная плата; сигнал 4–20 мА — светло-зелёный; нагрев — красно-оранжевый;
+ * газ — салатовый; ультразвук — бирюзовый; выбранная деталь — голубая подсветка, неисправность — красная. */
+export const PAL = {
+  medium: 0x4fc3ff, pHi: 0xff8a5c, pLo: 0x5c7cff, metal: 0xa9b4c2, sense: 0xffc233, oil: 0xf0a24a,
+  electronics: 0x1f8a55, signal: 0x46d47a, heat: 0xff5a1a, gas: 0xb8f25a, ultrasound: 0x7fe3ff, ir: 0xff6a3d,
+  select: 0x39c6ff, fault: 0xff3b2f, focus: 0xf0a24a
+};
+const css = h => '#' + h.toString(16).padStart(6, '0');
 
 const MATS = {
   steel:    { color: 0xa9b4c2, metalness: 0.55, roughness: 0.38 },
@@ -36,19 +48,21 @@ const MATS = {
   rubber:   { color: 0x15191e, metalness: 0,    roughness: 0.9 },
   plastic:  { color: 0x2f3946, metalness: 0.05, roughness: 0.65 },
   brass:    { color: 0xc9a24a, metalness: 0.8,  roughness: 0.3 },
-  pcb:      { color: 0x1f6b45, metalness: 0.1,  roughness: 0.6 },
+  pcb:      { color: PAL.electronics, metalness: 0.1, roughness: 0.6 },
   lcd:      { color: 0xffffff, metalness: 0,    roughness: 0.9 },
   label:    { color: 0xe9eef5, metalness: 0.1,  roughness: 0.6 },
   arrow:    { color: 0xd9342b, metalness: 0.1,  roughness: 0.5 },
   glass:    { color: 0x9fc6ff, metalness: 0,    roughness: 0.05, transparent: true, opacity: 0.22 },
   cell:     { color: 0xe7e2d6, metalness: 0.1,  roughness: 0.5 },
-  oil:      { color: 0xf0a24a, metalness: 0,    roughness: 0.4, emissive: 0x4a2a05 },
-  gasH:     { color: 0xff8a5c, metalness: 0,    roughness: 0.6, emissive: 0x3a1206 },
-  gasL:     { color: 0x5ca8ff, metalness: 0,    roughness: 0.6, emissive: 0x061a3a },
+  oil:      { color: PAL.oil, metalness: 0,    roughness: 0.4, emissive: 0x4a2a05 },
+  oilFill:  { color: PAL.oil, metalness: 0,    roughness: 0.3, emissive: 0x3a2004, transparent: true, opacity: 0.38 },
+  sense:    { color: PAL.sense, metalness: 0.45, roughness: 0.3, emissive: 0x3a2a00 },
+  gasH:     { color: PAL.pHi, metalness: 0,    roughness: 0.6, emissive: 0x3a1206 },
+  gasL:     { color: PAL.pLo, metalness: 0,    roughness: 0.6, emissive: 0x08123a },
   plug:     { color: 0x4a3524, metalness: 0,    roughness: 0.95 },
-  beam:     { color: 0x7fe3ff, metalness: 0,    roughness: 0.3, emissive: 0x2a8fb0, transparent: true, opacity: 0.55 },
+  beam:     { color: PAL.ultrasound, metalness: 0,    roughness: 0.3, emissive: 0x2a8fb0, transparent: true, opacity: 0.55 },
   ir:       { color: 0xff6a3d, metalness: 0,    roughness: 0.3, emissive: 0xb0301a, transparent: true, opacity: 0.6 },
-  heat:     { color: 0xff7a3d, metalness: 0.2,  roughness: 0.4, emissive: 0x5a1a05 },
+  heat:     { color: PAL.heat, metalness: 0.2,  roughness: 0.4, emissive: 0x5a1a05 },
   lamp:     { color: 0xfff1c2, metalness: 0,    roughness: 0.2, emissive: 0xffc25a },
   uv:       { color: 0xd9c8ff, metalness: 0,    roughness: 0.2, emissive: 0x7a4dff },
   mirror:   { color: 0xe8edf3, metalness: 0.95, roughness: 0.08 },
@@ -57,7 +71,7 @@ const MATS = {
   beadRef:  { color: 0x3a3f46, metalness: 0.1,  roughness: 0.6 },
   liquid:   { color: 0x3f86c9, metalness: 0,    roughness: 0.2, transparent: true, opacity: 0.18 },
   yellow:   { color: 0xe8b62c, metalness: 0.25, roughness: 0.45 },
-  led:      { color: 0x46d47a, metalness: 0,    roughness: 0.4, emissive: 0x1c7a3c },
+  led:      { color: PAL.signal, metalness: 0,    roughness: 0.4, emissive: 0x1c7a3c },
   electrolyte: { color: 0xd9b25c, metalness: 0, roughness: 0.3, transparent: true, opacity: 0.45 }
 };
 // цвета корпуса (параметр шаблона «paint»): номер — как в выборе на вкладке «Размеры»
@@ -90,13 +104,25 @@ export function createViewer({ canvas, labels }) {
   let parts = [];        // { id, pick, group, home, ex, sim, shell, meshes, center, win }
   let byPick = new Map(); // pick → { name, info, search, label, items: [] }
   let explodeT = 0, explodeTo = 0, cut = false, xray = false, showLabels = false;
-  let selected = null, faultParts = new Set(), focusSet = new Set();
+  let selected = null, faultParts = new Set(), faultRecs = new Set(), focusSet = new Set();
   let lcdCanvas = null, lcdTex = null, lcdText = '', lcdMax = 4;
   let flow = null, flowSpeed = 0, defl = 0, eqOpen = false, plugs = { H: false, L: false };
   let beams = [], gas = null, rays = [], vort = null;
   let curValues = {}, curTpl = null, paintHex = null, docNames = {};
   const S = { beams: [], gasOut: 0, gasIn: 0, ir: 1, heat: 0, vortexF: 0, clog: 0 };   // состояние анимаций от стенда
   let home = null;
+  // принцип работы (17.12): шаг из tpl.principle — детали в фокусе (остальное почти прозрачно), метки, график давления
+  let prin = null, prinRaw = null, lastSc = null;
+  let recirc = null, txs = { txA: [], txB: [] }, vflash = 0, heatRec = null, probeRec = null;
+  let pinsEl = null, chartEl = null, chartT = 0, onScreen = true, insetTop = 0, insetBot = 0, insetManual = false;
+  // поля кадра по панелям сцены: низ ряда кнопок вида сверху, верх показания тока снизу
+  function autoInset() {
+    const st = canvas.parentElement; if (!st || !st.getBoundingClientRect) return;
+    const sr = st.getBoundingClientRect(), vt = st.querySelector('.vtools'), ro = st.querySelector('.readout');
+    insetTop = vt && vt.offsetHeight ? Math.max(0, Math.round(vt.getBoundingClientRect().bottom - sr.top + 4)) : 0;
+    insetBot = ro && ro.offsetHeight && !ro.hidden ? Math.max(0, Math.round(sr.bottom - ro.getBoundingClientRect().top + 4)) : 0;
+    if (insetTop + insetBot > sr.height * 0.45) { insetTop = Math.round(insetTop / 2); insetBot = Math.round(insetBot / 2); }
+  }
   const api = { onPick: null };
   const V0 = new THREE.Vector3();
 
@@ -323,6 +349,7 @@ export function createViewer({ canvas, labels }) {
     }
     autoExplode(tpl, sc);
     makeLabels();
+    lastSc = sc; prin = prinRaw ? evalPrin(prinRaw) : null; makePins();
     applyLook(); drawLcd(lcdText || '');
     // сборка заметно поменялась (другое исполнение, отдельный конвертор) — камера отъезжает, чтобы всё влезло
     const rad = boxFor(explodeTo).getBoundingSphere(new THREE.Sphere()).radius;
@@ -353,7 +380,7 @@ export function createViewer({ canvas, labels }) {
       root.add(g);
       const box = new THREE.Box3().setFromObject(g); const c = box.getCenter(new THREE.Vector3()).sub(g.position);
       ms.forEach(m => { m.userData.cutaway = !!p.cutaway; });
-      const rec = { id: p.id + suffix + (offs.length > 1 ? '_' + i : ''), pick, group: g, home: hp, ex, explicit, sim: p.sim, shell: !!p.shell, cutaway: !!p.cutaway, win, winTop, meshes: ms, center: c, spin: ms.spin, spinAxis: ms.spinAxis };
+      const rec = { id: p.id + suffix + (offs.length > 1 ? '_' + i : ''), pick, k: Math.round(sc.k || 0), group: g, home: hp, ex, explicit, sim: p.sim, shell: !!p.shell, cutaway: !!p.cutaway, win, winTop, meshes: ms, center: c, spin: ms.spin, spinAxis: ms.spinAxis };
       parts.push(rec);
       if (!byPick.has(pick)) {
         const dn = docNames[pick];
@@ -365,6 +392,9 @@ export function createViewer({ canvas, labels }) {
       if (p.sim === 'ray' && p.kind === 'tube') rays.push({ rec, pts: p.path.map(a => vec(a, sc)), t: 0 });
       if (p.cloud) makeGas(p.cloud, sc, rec);
       if (p.sim === 'plugH' || p.sim === 'plugL') g.visible = false;
+      if (p.sim === 'txA' || p.sim === 'txB') txs[p.sim][Math.round(sc.k)] = rec;
+      if (p.sim === 'glow' && !heatRec) heatRec = rec;
+      if (p.sim === 'vprobe') probeRec = rec;
     });
   }
   // разнесённый вид без смещений в шаблоне: деталь уходит от центра сборки к своему центру. Группа, у которой есть
@@ -394,9 +424,11 @@ export function createViewer({ canvas, labels }) {
   function clear() {
     for (const r of parts) r.group.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map && o.material.map !== lcdTex) o.material.map.dispose(); o.material.dispose(); } });
     if (gas) { gas.m.geometry.dispose(); gas.m.material.dispose(); }
-    for (const bm of beams) if (bm && bm.dot) { bm.dot.geometry.dispose(); bm.dot.material.dispose(); }
+    for (const bm of beams) if (bm && bm.dot) { bm.dot.geometry.dispose(); bm.dot.material.dispose(); (bm.trail || []).forEach(m => m.material.dispose()); }
     for (const ry of rays) if (ry.dot) { ry.dot.geometry.dispose(); ry.dot.material.dispose(); }
+    if (recirc) { recirc.m.geometry.dispose(); recirc.m.material.dispose(); }
     root.clear(); parts = []; byPick = new Map(); flow = null; beams = []; rays = []; gas = null; vort = null;
+    recirc = null; txs = { txA: [], txB: [] }; heatRec = null; probeRec = null;
     if (labels) labels.innerHTML = '';
   }
   // поток: частицы идут по линиям тока. mode (выражение шаблона): 0 — прямая труба (ультразвук), 1 — через отверстия
@@ -404,7 +436,7 @@ export function createViewer({ canvas, labels }) {
   // осредняющей напорной трубки шириной bar, 3 — тело обтекания шириной bar: за ним вихревая дорожка Кармана.
   // Цвет — давление: тёплый (как газ в линии «+») до элемента, холодный («−») за ним; для mode 0 — цвет жидкости.
   function makeFlow(g, r, len, cfg, sc) {
-    const n = 160, geo = new THREE.SphereGeometry(Math.max(1.2, r * 0.042), 8, 6);
+    const n = 160, geo = new THREE.SphereGeometry(Math.max(1.2, r * 0.042), 7, 5);
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x1a2a3a, roughness: 0.4 });
     mat.userData.base = { transparent: false, opacity: 1, emissive: mat.emissive.clone(), emissiveIntensity: 1 };
     const m = new THREE.InstancedMesh(geo, mat, n); m.userData.noPick = true; m.frustumCulled = false;
@@ -416,28 +448,45 @@ export function createViewer({ canvas, labels }) {
       // те же центры, что у пластины (plate): форма в плоскости (u, v) → после поворота y = v, z = −u
       for (let i = 0; i < hn; i++) { const a = rot + i * Math.PI * 2 / hn; holes.push({ y: rc * Math.sin(a), z: -rc * Math.cos(a), r: rh }); }
     }
+    // тепловой: часть частиц идёт на высоте нагреваемого термометра — видно, как поток уносит теплоту
+    const hy = cfg.hy !== undefined ? ev(cfg.hy, sc) : null;
     const seeds = []; for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * r * 0.86, y = Math.cos(a) * rr, z = Math.sin(a) * rr;
+      const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * r * 0.86;
+      let y = Math.cos(a) * rr, z = Math.sin(a) * rr;
+      if (hy !== null && i % 3 === 0) { y = hy + (Math.random() - 0.5) * 10; z = (Math.random() - 0.5) * 22; }
       let h = 0, best = 1e9; holes.forEach((q, j) => { const d = (q.y - y) ** 2 + (q.z - z) ** 2; if (d < best) { best = d; h = j; } });
-      seeds.push({ x: (Math.random() - 0.5) * len, y, z, j: 0.85 + 0.3 * Math.random(), h });
+      seeds.push({ x: (Math.random() - 0.5) * len, y, z, j: 0.85 + 0.3 * Math.random(), h, heat: 0 });
     }
     g.add(m);
-    flow = { m, seeds, len, r, D: 2 * r, mode, holes, bar: cfg.bar !== undefined ? ev(cfg.bar, sc) : r * 0.3, xb: cfg.x !== undefined ? ev(cfg.x, sc) : 0,
-      cell: holes.length > 1 ? r * 0.55 : r * 0.86, hi: new THREE.Color(MATS.gasH.color), lo: new THREE.Color(MATS.gasL.color), liq: new THREE.Color(cfg.color ? Number(cfg.color) : 0x8fd0ff), t: 0 };
+    flow = { m, g, seeds, len, r, D: 2 * r, mode, holes, beta: sc.beta || (holes[0] ? holes[0].r / r : 0.6), bar: cfg.bar !== undefined ? ev(cfg.bar, sc) : r * 0.3, xb: cfg.x !== undefined ? ev(cfg.x, sc) : 0,
+      cell: holes.length > 1 ? r * 0.55 : r * 0.86, hi: new THREE.Color(PAL.pHi), lo: new THREE.Color(PAL.pLo), liq: new THREE.Color(PAL.medium), hot: new THREE.Color(PAL.heat), t: 0 };
     if (mode === 3) makeVortex(g, r);
+    if (mode === 1) makeRecirc(g, r, holes);
+  }
+  // зоны обратных токов за диафрагмой: частицы кружат у стенки между струёй и трубой, у стенки — против потока
+  function makeRecirc(g, r, holes) {
+    const n = 48, geo = new THREE.SphereGeometry(Math.max(1, r * 0.034), 6, 4);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xc9d4ff, emissive: 0x3a46a0, roughness: 0.5 });
+    mat.userData.base = { transparent: false, opacity: 1, emissive: mat.emissive.clone(), emissiveIntensity: 1 };
+    const m = new THREE.InstancedMesh(geo, mat, n); m.userData.noPick = true; m.userData.fx = true; m.frustumCulled = false; g.add(m);
+    const rj = holes.length === 1 ? holes[0].r * 0.8 : r * 0.5;          // край струи в сжатом сечении
+    const list = []; for (let i = 0; i < n; i++) list.push({ a: Math.random() * Math.PI * 2, ph: Math.random() * Math.PI * 2, k: 0.6 + 0.4 * Math.random() });
+    recirc = { m, list, rc: (rj + r) / 2, ar: (r - rj) / 2 * 0.75, xc: 0.75 * 2 * r, ax: 0.62 * 2 * r };
   }
   const sm = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
   // где частица (с исходным местом s) в точке x: y, z, ускорение, давление 0…1
   function flowAt(s, x) {
     const f = flow, D = f.D;
     if (f.mode === 1) {
-      const q = f.holes[s.h] || { y: 0, z: 0, r: f.r * 0.6 }, k = Math.min(1, q.r * 0.85 / f.cell);
-      let w, p;
-      if (x < 0) { w = Math.exp(-((x / (0.5 * D)) ** 2)); p = 1 - 0.25 * w; }
-      else if (x < 0.4 * D) { w = 1; p = 0.75 - 0.75 * sm(x / (0.4 * D)); }
-      else { w = 1 - sm((x - 0.4 * D) / (2.2 * D)); p = 0.35 * (1 - w); }
-      const kk = 1 - w + w * k, y = q.y + (s.y - q.y) * kk, z = q.z + (s.z - q.z) * kk;
-      return { y: s.y + (y - s.y), z, v: 1 / Math.max(0.18, kk * kk), p };
+      // струя сжимается к отверстию, самая узкая — в сжатом сечении (VENA_D·D за диафрагмой, площадь ~0,64 отверстия),
+      // дальше расширяется к стенке; давление — тот же профиль, что на графике (sim/raschet.js dpProfile)
+      const q = f.holes[s.h] || { y: 0, z: 0, r: f.r * 0.6 }, k = Math.min(1, q.r * 0.85 / f.cell), kv = k * 0.8, xv = VENA_D * D;
+      let kk;
+      if (x < 0) { const w = Math.exp(-((x / (0.5 * D)) ** 2)); kk = 1 - w + w * k; }
+      else if (x < xv) kk = k + (kv - k) * sm(x / xv);
+      else kk = kv + (1 - kv) * sm((x - xv) / (2.6 * D));
+      const y = q.y + (s.y - q.y) * kk, z = q.z + (s.z - q.z) * kk;
+      return { y, z, v: 1 / Math.max(0.18, kk * kk), p: dpProfile(x / D, f.beta) };
     }
     if (f.mode === 2) {   // осредняющая трубка: обтекание, за ней след; потери почти восстанавливаются
       const b = Math.exp(-((x / (1.1 * f.bar)) ** 2)), half = f.bar * 0.6 + 3;
@@ -472,7 +521,7 @@ export function createViewer({ canvas, labels }) {
   // газ: частицы снаружи под насадкой и внутри камеры сенсора; число видимых — по концентрации; в разнесённом виде идут за деталью
   function makeGas(c, sc, owner) {
     const n = 120, geo = new THREE.SphereGeometry(1.6, 6, 5);
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffc35a, emissive: 0x6a4200, roughness: 0.5 });
+    const mat = new THREE.MeshStandardMaterial({ color: PAL.gas, emissive: 0x2f4a08, roughness: 0.5 });
     mat.userData.base = { transparent: false, opacity: 1, emissive: mat.emissive.clone(), emissiveIntensity: 1 };
     const m = new THREE.InstancedMesh(geo, mat, n); m.userData.noPick = true; m.frustumCulled = false; root.add(m);
     const box = { r: ev(c.r, sc), out: [ev(c.yOut0, sc), ev(c.yOut1, sc)], in: [ev(c.yIn0, sc), ev(c.yIn1, sc)], rIn: ev(c.rIn || c.r, sc), x: ev(c.x || 0, sc), z: ev(c.z || 0, sc) };
@@ -497,22 +546,49 @@ export function createViewer({ canvas, labels }) {
     }
   }
   const tmp = new THREE.Vector3();
+  // подписи и метки не заходят под ряд кнопок вида и подпись шага (сверху) и под ток и график (снизу): прямоугольники
+  // панелей сцены, пересчёт раз в полсекунды
+  let keep = null, keepT = -1;
+  function keepOut() {
+    const now = performance.now();
+    if (keep && now - keepT < 500) return keep;
+    keepT = now; keep = { top: 0, boxes: [] };
+    const st = canvas.parentElement; if (!st) return keep;
+    const sr = st.getBoundingClientRect();
+    for (const sel of ['.vtools', '.prin-cap']) { const e = st.querySelector(sel); if (e && !e.hidden && e.offsetHeight) keep.top = Math.max(keep.top, e.getBoundingClientRect().bottom - sr.top + 2); }
+    for (const sel of ['.readout', '.chart3d', '.prin-btn']) { const e = st.querySelector(sel); if (e && !e.hidden && e.offsetHeight) { const r = e.getBoundingClientRect(); keep.boxes.push({ l: r.left - sr.left, r: r.right - sr.left, t: r.top - sr.top - 2 }); } }
+    return keep;
+  }
+  // сдвинуть прямоугольник подписи в свободную полосу по вертикали; не влезает — null
+  function clampRect(rect, h) {
+    const k = keepOut(), lh = rect.b - rect.t;
+    let lo = h; for (const b of k.boxes) if (rect.l < b.r && rect.r > b.l) lo = Math.min(lo, b.t);
+    let dy = 0;
+    if (rect.t < k.top) dy = k.top - rect.t; else if (rect.b > lo) dy = lo - rect.b;
+    if (rect.t + dy < k.top - 0.5 || rect.b + dy > lo + 0.5 || lo - k.top < lh) return null;
+    rect.t += dy; rect.b += dy; return dy;
+  }
   function placeLabels() {
+    const w = canvas.clientWidth, h = canvas.clientHeight, placed = [];
+    placePins(w, h, placed);
     if (!labels) return;
     labels.hidden = !showLabels;
     if (!showLabels) return;
-    const w = canvas.clientWidth, h = canvas.clientHeight, placed = [];
     const order = [...byPick.values()].filter(p => p.el).sort((a, b) => (b.id === selected) - (a.id === selected));
     for (const p of order) {
       const r = p.items[0];
       tmp.copy(r.center).add(r.group.position);
       if ((cut || r.cutaway) && tmp.z > 40 && r.shell) { p.el.hidden = true; continue; }
+      if (prin && roleOf(p.id) !== 'focus' && selected !== p.id) { p.el.hidden = true; continue; }
       tmp.project(camera);
       const off = tmp.z > 1 || Math.abs(tmp.x) > 1.05 || Math.abs(tmp.y) > 1.05;
       p.el.classList.toggle('on', selected === p.id);
       if (off) { p.el.hidden = true; continue; }
-      const x = (tmp.x + 1) / 2 * w, y = (1 - tmp.y) / 2 * h, lw = p.el.offsetWidth || 90, lh = 26;
+      const x = (tmp.x + 1) / 2 * w, lw = p.el.offsetWidth || 90, lh = 26;
+      let y = (1 - tmp.y) / 2 * h;
       const rect = { l: x - lw / 2, r: x + lw / 2, t: y - lh / 2, b: y + lh / 2, sel: selected === p.id };
+      const dy = clampRect(rect, h); if (dy === null) { p.el.hidden = true; continue; }
+      y += dy;
       // подписи не наезжают друг на друга: при наложении остаётся выбранная или та, что выше в списке шаблона
       const clash = placed.find(q => rect.l < q.r + 4 && rect.r > q.l - 4 && rect.t < q.b + 2 && rect.b > q.t - 2);
       if (clash && !rect.sel) { p.el.hidden = true; continue; }
@@ -521,18 +597,115 @@ export function createViewer({ canvas, labels }) {
     }
   }
 
+  /* ---------- принцип работы: метки и график ---------- */
+  // шаг: { focus: [детали], ctx: [детали-обстановка], hl: [главные детали — мягко пульсируют], cut, dir: [x, y, z], zoom,
+  //        fit: [[x, y, z], [x, y, z]] — рамка кадра, marks: [{ at: [x, y, z], t, c }], chart: { taps: [x+, x−] } }
+  function evalPrin(st) {
+    const sc = lastSc || {}, safe = (f, d) => { try { return f(); } catch (e) { return d; } };
+    return {
+      focus: new Set(st.focus || []), ctx: new Set(st.ctx || []), hl: new Set(st.hl || []), cut: !!st.cut,
+      dir: st.dir ? new THREE.Vector3(...st.dir).normalize() : null, zoom: st.zoom || 1,
+      marks: (st.marks || []).map(m => ({ v: safe(() => vec(m.at, sc), null), t: m.t, c: m.c || '', a: m.a || 'c' })).filter(m => m.v),
+      fit: st.fit ? safe(() => new THREE.Box3(vec(st.fit[0], sc), vec(st.fit[1], sc)), null) : null,
+      chart: st.chart ? { taps: (st.chart.taps || []).map(x => safe(() => ev(x, sc), 0)) } : null
+    };
+  }
+  const stageEl = canvas.parentElement;
+  function makePins() {
+    if (!stageEl) return;
+    if (!pinsEl) {
+      pinsEl = document.createElement('div'); pinsEl.className = 'pins3d';
+      pinsEl.style.cssText = 'position:absolute;inset:0;z-index:1;pointer-events:none';
+      stageEl.insertBefore(pinsEl, labels ? labels.nextSibling : null);
+    }
+    pinsEl.innerHTML = '';
+    if (!prin) return;
+    const colors = { hi: css(PAL.pHi), lo: css(PAL.pLo), sense: css(PAL.sense), gas: css(PAL.gas), heat: css(PAL.heat), us: css(PAL.ultrasound), sig: css(PAL.signal), medium: css(PAL.medium) };
+    for (const m of prin.marks) {
+      const d = document.createElement('span'); d.textContent = m.t;
+      const c = colors[m.c] || 'var(--acc2, #8fd0ff)';
+      d.style.cssText = `position:absolute;left:0;top:0;white-space:nowrap;padding:2px 7px 2px 6px;border-radius:7px;font:700 11.5px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink,#eef3f9);background:var(--glass,rgba(10,18,30,.72));border:1px solid ${c};border-left:4px solid ${c};box-shadow:0 1px 6px rgba(0,0,0,.25)`;
+      pinsEl.appendChild(d); m.el = d;
+    }
+  }
+  function placePins(w, h, placed) {
+    if (!prin || !pinsEl) return;
+    for (const m of prin.marks) {
+      tmp.copy(m.v).project(camera);
+      if (tmp.z > 1 || Math.abs(tmp.x) > 1.02 || Math.abs(tmp.y) > 1.02) { m.el.hidden = true; continue; }
+      // a: «l» — метка начинается у точки (вправо), «r» — кончается у точки, иначе по центру
+      const x = (tmp.x + 1) / 2 * w, lw = m.el.offsetWidth || 70, lh = 22, sx = m.a === 'l' ? 0 : m.a === 'r' ? -lw : -lw / 2;
+      let y = (1 - tmp.y) / 2 * h;
+      const rect = { l: x + sx, r: x + sx + lw, t: y - lh / 2, b: y + lh / 2 };
+      const dy = clampRect(rect, h); if (dy === null) { m.el.hidden = true; continue; }
+      y += dy;
+      if (placed.find(q => rect.l < q.r + 3 && rect.r > q.l - 3 && rect.t < q.b + 1 && rect.b > q.t - 1)) { m.el.hidden = true; continue; }
+      m.el.hidden = false; placed.push(rect);
+      m.el.style.transform = `translate(${(x + sx).toFixed(1)}px, ${y.toFixed(1)}px) translate(0, -50%)`;
+    }
+  }
+  // график «давление вдоль трубы» (сужающее устройство): от −2·D до 7·D, отборы «+» и «−», перепад ΔP и безвозвратная потеря.
+  // Высота провала — по текущему перепаду (ΔP ~ Q²): поток вдвое быстрее — провал вчетверо глубже
+  function drawChart() {
+    const want = !!(prin && prin.chart && flow && flow.mode === 1 && stageEl);
+    if (!want) { if (chartEl) chartEl.hidden = true; return; }
+    if (!chartEl) {
+      chartEl = document.createElement('canvas'); chartEl.className = 'chart3d'; chartEl.setAttribute('aria-label', 'График давления вдоль трубы');
+      chartEl.style.cssText = 'position:absolute;inset:auto 8px 8px auto;z-index:2;width:176px;height:104px;border-radius:12px;border:1px solid var(--line,rgba(140,170,210,.25));background:var(--glass,rgba(10,18,30,.72));pointer-events:none';
+      stageEl.appendChild(chartEl);
+    }
+    chartEl.hidden = false;
+    const dpr = Math.min(2, window.devicePixelRatio || 1), W = 176, H = 104;
+    if (chartEl.width !== W * dpr) { chartEl.width = W * dpr; chartEl.height = H * dpr; }
+    const g = chartEl.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const ink = getComputedStyle(chartEl).color || '#cfe0f5';
+    const x0 = 10, x1 = W - 8, yTop = 30, yBot = H - 16, xs = xD => x0 + (xD + 2) / 9 * (x1 - x0);
+    const f = Math.min(1.25, flowSpeed * flowSpeed), hs = (yBot - yTop) / 1.25, beta = flow.beta;
+    const P = xD => yTop + f * hs * (1 - dpProfile(xD, beta));
+    g.font = '700 10.5px system-ui, sans-serif'; g.fillStyle = ink; g.globalAlpha = 0.9; g.fillText('Давление вдоль трубы', 8, 13);
+    g.globalAlpha = 1;
+    // диафрагма
+    g.strokeStyle = css(PAL.metal); g.lineWidth = 2; g.beginPath(); g.moveTo(xs(0), 18); g.lineTo(xs(0), yBot + 4); g.stroke();
+    // кривая с цветом давления: оранжевый — выше, синий — ниже
+    const grd = g.createLinearGradient(0, yTop, 0, yTop + hs); grd.addColorStop(0, css(PAL.pHi)); grd.addColorStop(1, css(PAL.pLo));
+    g.strokeStyle = grd; g.lineWidth = 2.4; g.beginPath();
+    for (let i = 0; i <= 90; i++) { const xD = -2 + i / 10, y = P(xD); i ? g.lineTo(xs(xD), y) : g.moveTo(xs(xD), y); }
+    g.stroke();
+    // отборы и перепад, который видит датчик
+    const D = flow.D || 1, [tH, tL] = prin.chart.taps.length === 2 ? prin.chart.taps.map(x => x / D) : [-0.06, 0.06];
+    const yH = P(tH), yL = P(tL), xB = xs(Math.max(tL, 0)) + 5;
+    g.strokeStyle = ink; g.globalAlpha = 0.85; g.lineWidth = 1; g.beginPath(); g.moveTo(xB, yH); g.lineTo(xB, yL); g.moveTo(xB - 3, yH); g.lineTo(xB + 3, yH); g.moveTo(xB - 3, yL); g.lineTo(xB + 3, yL); g.stroke();
+    g.globalAlpha = 1; g.font = '700 10px system-ui, sans-serif';
+    g.fillStyle = css(PAL.pHi); g.fillText('+', xs(tH) - 10, yTop - 3);
+    g.fillStyle = css(PAL.pLo); g.fillText('−', xs(Math.max(tL, 0)) + 3, yTop - 3);
+    g.fillStyle = ink; if (yL - yH > 9) g.fillText('ΔP', xB + 4, (yH + yL) / 2 + 3);
+    // сжатое сечение и потеря
+    const yV = P(VENA_D), yR = P(7);
+    g.globalAlpha = 0.7; g.setLineDash([2, 2]); g.beginPath(); g.moveTo(xs(VENA_D), yV); g.lineTo(xs(VENA_D), yBot + 4); g.stroke(); g.setLineDash([]);
+    g.font = '600 9.5px system-ui, sans-serif'; g.fillText('сжатие', xs(VENA_D) + 2, yBot + 12);
+    if (yR - yTop > 8) { g.beginPath(); g.moveTo(x1 - 3, yTop); g.lineTo(x1 - 3, yR); g.stroke(); g.fillText('потеря', x1 - 36, yR + 11); }
+    g.globalAlpha = 0.55; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x0, yTop); g.lineTo(x1, yTop); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+  }
+
   /* ---------- вид ---------- */
+  // в режиме «принцип» деталь в фокусе — как есть, деталь-обстановка (ctx) — полупрозрачная, остальное — едва видно
+  const roleOf = pick => !prin ? 'all' : prin.focus.has(pick) ? 'focus' : prin.ctx.has(pick) ? 'ctx' : 'ghost';
   function applyLook() {
+    const cutNow = cut || !!(prin && prin.cut);
     for (const r of parts) {
-      const win = !cut && !r.cutaway && r.win > 0 ? windowPlanes(r.win, r.winTop) : null;
+      const role = roleOf(r.pick);
+      const win = !cutNow && !r.cutaway && r.win > 0 ? windowPlanes(r.win, r.winTop) : null;
       r.group.traverse(o => {
         if (!o.isMesh) return;
         const m = o.material, b = m.userData.base;
-        m.clippingPlanes = cut || r.cutaway ? [cutPlane] : win;
+        m.clippingPlanes = cutNow || r.cutaway ? [cutPlane] : win;
         m.clipIntersection = !!win;
-        m.side = cut || r.cutaway || win || o.userData.double || o.geometry.type === 'RingGeometry' || o.geometry.type === 'LatheGeometry' ? THREE.DoubleSide : THREE.FrontSide;
-        const ghost = xray && r.shell;
-        m.transparent = ghost || b.transparent; m.opacity = ghost ? 0.14 : b.opacity; m.depthWrite = !ghost && !b.transparent;
+        m.side = cutNow || r.cutaway || win || o.userData.double || o.geometry.type === 'RingGeometry' || o.geometry.type === 'LatheGeometry' ? THREE.DoubleSide : THREE.FrontSide;
+        if (o.userData.noPick) { if (prin) m.clippingPlanes = null; m.needsUpdate = true; return; }   // частицы не гасятся; в «принципе» видны целиком
+        const ghost = (xray && r.shell) || role === 'ghost' || (role === 'ctx' && r.shell);
+        const op = role === 'ghost' ? 0.06 : role === 'ctx' ? 0.2 : 0.14;
+        m.transparent = ghost || b.transparent; m.opacity = ghost ? Math.min(op, b.opacity) : b.opacity; m.depthWrite = !ghost && !b.transparent;
+        o.userData.ghost = role === 'ghost';
         m.needsUpdate = true;
       });
     }
@@ -541,9 +714,10 @@ export function createViewer({ canvas, labels }) {
     const pulse = 0.55 + 0.45 * Math.sin(t * 5);
     for (const r of parts) for (const o of r.meshes) {
       const m = o.material, b = m.userData.base;
-      if (faultParts.has(r.pick)) { m.emissive.setHex(0xff3b2f); m.emissiveIntensity = 0.35 + 0.45 * pulse; }
-      else if (selected === r.pick) { m.emissive.setHex(0x2f7dff); m.emissiveIntensity = 0.55; }
-      else if (focusSet.has(r.pick)) { m.emissive.setHex(0xf0a24a); m.emissiveIntensity = 0.5; }
+      if (faultParts.has(r.pick) || faultRecs.has(r)) { m.emissive.setHex(PAL.fault); m.emissiveIntensity = 0.35 + 0.45 * pulse; }
+      else if (selected === r.pick) { m.emissive.setHex(PAL.select); m.emissiveIntensity = 0.3 + 0.35 * pulse; }
+      else if (focusSet.has(r.pick)) { m.emissive.setHex(PAL.focus); m.emissiveIntensity = 0.5; }
+      else if (prin && prin.hl.has(r.pick)) { m.emissive.setHex(PAL.focus); m.emissiveIntensity = 0.22 + 0.22 * pulse; }   // главная деталь шага
       else { m.emissive.copy(b.emissive); m.emissiveIntensity = b.emissiveIntensity; }
     }
   }
@@ -559,17 +733,40 @@ export function createViewer({ canvas, labels }) {
     }
     return box;
   }
+  function boxOfPicks(set, t) {
+    const box = new THREE.Box3(), b = new THREE.Box3();
+    for (const r of parts) {
+      if (!set.has(r.pick) || !r.group.visible) continue;
+      b.setFromObject(r.group); if (b.isEmpty()) continue;
+      b.translate(r.home.clone().addScaledVector(r.ex, t).sub(r.group.position)); box.union(b);
+    }
+    return box;
+  }
   function frame(t = explodeTo, anim = false, keepDir = false) {
-    const box = boxFor(t), s = box.getBoundingSphere(new THREE.Sphere());
-    const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1, asp = w / h;
-    const vf = THREE.MathUtils.degToRad(camera.fov), hf = 2 * Math.atan(Math.tan(vf / 2) * asp);
-    const dist = s.radius / Math.sin(Math.min(vf, hf) / 2) * 0.86;
-    const dir = keepDir ? camera.position.clone().sub(controls.target).normalize() : new THREE.Vector3(0.75, 0.32, 1).normalize();
+    // рамка шага: своя (fit — участок трубы у диафрагмы) или по деталям в фокусе
+    const pbox = prin ? (prin.fit ? prin.fit.clone() : boxOfPicks(prin.focus, t)) : null, usePrin = pbox && !pbox.isEmpty();
+    const box = usePrin ? pbox : boxFor(t), s = box.getBoundingSphere(new THREE.Sphere());
+    // сверху ряд кнопок вида (или подпись шага), снизу ток: кадр строится по видимой части между ними
+    if (!insetManual) autoInset();
+    const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1, hv = Math.max(80, h - insetTop - insetBot), H2 = h + Math.abs(insetTop - insetBot);
+    const tf = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), vf = 2 * Math.atan(tf * hv / H2), hf = 2 * Math.atan(tf * w / H2);
+    const dir = usePrin && prin.dir && !keepDir ? prin.dir.clone() : keepDir ? camera.position.clone().sub(controls.target).normalize() : new THREE.Vector3(0.75, 0.32, 1).normalize();
+    let dist = s.radius / Math.sin(Math.min(vf, hf) / 2) * 0.86;
+    {   // вписать углы рамки, а не шар: длинная труба занимает всю ширину, высокий прибор не уходит под кнопки
+      const f = dir.clone().negate(), up = Math.abs(f.y) > 0.98 ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0);
+      const rt = new THREE.Vector3().crossVectors(f, up).normalize(), u = new THREE.Vector3().crossVectors(rt, f), th = Math.tan(hf / 2), tv = Math.tan(vf / 2);
+      dist = 0;
+      for (let i = 0; i < 8; i++) {
+        const d = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(s.center);
+        dist = Math.max(dist, Math.abs(d.dot(rt)) / th - d.dot(f), Math.abs(d.dot(u)) / tv - d.dot(f));
+      }
+      dist = dist * (usePrin ? 1.08 / prin.zoom : 1.1);
+    }
     const target = s.center.clone(), pos = target.clone().addScaledVector(dir, dist);
     camera.near = dist / 50; camera.far = dist * 10; camera.updateProjectionMatrix();
     if (anim) camAnim = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: target, k: 0 };
     else { camera.position.copy(pos); controls.target.copy(target); controls.update(); }
-    if (!keepDir) home = { pos, target };
+    if (!keepDir && !usePrin) home = { pos, target };
   }
   function camStep(dt) {
     if (!camAnim) return;
@@ -621,6 +818,9 @@ export function createViewer({ canvas, labels }) {
     }
     if (flow) {
       const m4 = new THREE.Matrix4(), c = new THREE.Color(), v = 30 + 170 * Math.abs(flowSpeed), sgn = flowSpeed < 0 ? -1 : 1;
+      // где нагреваемый термометр в осях трубы (тепловой расходомер)
+      let hp = null;
+      if (heatRec && flow.mode === 4) { hp = heatRec.center.clone().add(heatRec.group.position).sub(flow.g.position); }
       flow.t += dt;
       flow.seeds.forEach((s, i) => {
         const a = flowAt(s, s.x);
@@ -628,16 +828,33 @@ export function createViewer({ canvas, labels }) {
         if (s.x > flow.len / 2) s.x -= flow.len; if (s.x < -flow.len / 2) s.x += flow.len;
         const n = flowAt(s, s.x);
         m4.makeTranslation(s.x, n.y, n.z); flow.m.setMatrixAt(i, m4);
+        // тепловой: частица, прошедшая у нагреваемого термометра, уносит теплоту — краснеет и остывает по течению
+        if (hp) {
+          if (Math.abs(s.x - hp.x) < 10 && Math.abs(n.y - hp.y) < 10 && Math.abs(s.z - hp.z) < 9) s.heat = Math.max(s.heat, Math.min(1, 0.35 + S.heat));
+          else s.heat *= Math.exp(-dt * 0.55);
+        }
         if (n.p < 0) c.copy(flow.liq); else c.copy(flow.lo).lerp(flow.hi, n.p);
+        if (s.heat > 0.02) c.lerp(flow.hot, Math.min(1, s.heat * 1.6));
         flow.m.setColorAt(i, c);
       });
       flow.m.instanceMatrix.needsUpdate = true; if (flow.m.instanceColor) flow.m.instanceColor.needsUpdate = true;
       flow.m.visible = Math.abs(flowSpeed) > 0.001 && !S.empty;
+      if (recirc) {   // обратные токи: кружат тем быстрее, чем больше расход; у стенки идут против потока
+        const R = recirc; R.m.visible = flow.m.visible;
+        if (R.m.visible) {
+          R.list.forEach((q, i) => {
+            q.ph += dt * (0.8 + 3.2 * Math.abs(flowSpeed)) * q.k;
+            const x = R.xc + R.ax * Math.cos(q.ph), rr = R.rc + R.ar * Math.sin(q.ph);
+            m4.makeTranslation(x, Math.cos(q.a) * rr, Math.sin(q.a) * rr); R.m.setMatrixAt(i, m4);
+          });
+          R.m.instanceMatrix.needsUpdate = true;
+        }
+      }
       if (vort) {
         const f = flow, sp = v * 0.9;
         vort.m.visible = flow.m.visible && S.vortexF > 0.01;
         vort.phase += dt * S.vortexF;
-        while (vort.phase >= 0.5) { vort.phase -= 0.5; vort.side = -vort.side; vort.list.push({ x: f.xb + f.bar * 0.6, z: vort.side * f.bar * 0.45, a: 0, s: vort.side }); if (vort.list.length > 14) vort.list.shift(); }
+        while (vort.phase >= 0.5) { vort.phase -= 0.5; vort.side = -vort.side; vflash = 1; vort.list.push({ x: f.xb + f.bar * 0.6, z: vort.side * f.bar * 0.45, a: 0, s: vort.side }); if (vort.list.length > 14) vort.list.shift(); }
         const m4v = new THREE.Matrix4(); let k = 0;
         vort.list = vort.list.filter(q => q.x < f.len / 2 - f.bar * 0.5);   // за фланцем вихрей не рисуем
         for (const q of vort.list) {
@@ -651,6 +868,13 @@ export function createViewer({ canvas, labels }) {
         vort.m.instanceMatrix.needsUpdate = true;
       }
     }
+    // пьезозонд вихревого: на каждый вихрь — импульс (вспышка) и лёгкий наклон в сторону вихря
+    if (probeRec) {
+      vflash = Math.max(0, vflash - dt * 5);
+      const on = vort && vort.m.visible, side = vort ? vort.side : 1;
+      probeRec.group.rotation.x += ((on ? side * 0.035 : 0) - probeRec.group.rotation.x) * Math.min(1, dt * 14);
+      if (!faultParts.has(probeRec.pick) && selected !== probeRec.pick) for (const o of probeRec.meshes) { o.material.emissive.setHex(PAL.sense); o.material.emissiveIntensity = on ? 0.1 + 1.1 * vflash : 0.05; }
+    }
     // ультразвук: импульс бежит по лучу от датчика к датчику и обратно; по потоку — быстрее, против — медленнее
     for (let i = 0; i < beams.length; i++) {
       const bm = beams[i]; if (!bm) continue;
@@ -660,14 +884,21 @@ export function createViewer({ canvas, labels }) {
         mat.userData.base = { transparent: false, opacity: 1, emissive: mat.emissive.clone(), emissiveIntensity: 1.4 };
         bm.dot = new THREE.Mesh(new THREE.SphereGeometry(3.2, 12, 8), mat); bm.dot.userData.noPick = true; root.add(bm.dot);
       }
-      bm.dot.visible = !!st.on && !S.empty;
+      if (!bm.trail) {   // хвост импульса: две точки поменьше позади — видно направление
+        bm.trail = [0.7, 0.45].map(sz => { const m = new THREE.Mesh(bm.dot.geometry, bm.dot.material.clone()); m.scale.setScalar(sz); m.userData.noPick = true; root.add(m); return m; });
+      }
+      bm.dot.visible = !!st.on && !S.empty; bm.trail.forEach(m => { m.visible = bm.dot.visible; });
+      const tx = txs[bm.dir > 0 ? 'txB' : 'txA'][i], tf = txs[bm.dir > 0 ? 'txA' : 'txB'][i];
+      bm.fl = Math.max(0, (bm.fl || 0) - dt * 4);
+      for (const rec of [tx, tf]) if (rec && !faultParts.has(rec.pick) && !faultRecs.has(rec) && selected !== rec.pick) for (const o of rec.meshes) { o.material.emissive.setHex(PAL.ultrasound); o.material.emissiveIntensity = rec === tf ? 0.15 + 0.9 * Math.max(0, 1 - bm.t * 4) : 0.15 + 0.9 * bm.fl; }
       if (!bm.dot.visible) continue;
       const along = bm.dir > 0 ? 1 + (st.k || 0) : 1 - (st.k || 0);    // k = v·cosφ / c, усилено для глаза
       bm.t += dt * 0.9 * along;
-      if (bm.t >= 1) { bm.t = 0; bm.dir = -bm.dir; }
-      const a = bm.dir > 0 ? bm.a : bm.b, b = bm.dir > 0 ? bm.b : bm.a;
-      bm.dot.position.lerpVectors(a, b, bm.t).add(shiftOf(bm.rec));
-      bm.dot.material.emissive.setHex(bm.dir > 0 ? 0x7fe3ff : 0xffd27f);
+      if (bm.t >= 1) { bm.t = 0; bm.dir = -bm.dir; bm.fl = 1; }
+      const a = bm.dir > 0 ? bm.a : bm.b, b = bm.dir > 0 ? bm.b : bm.a, sh = shiftOf(bm.rec);
+      bm.dot.position.lerpVectors(a, b, bm.t).add(sh);
+      bm.trail.forEach((m, j) => { m.position.lerpVectors(a, b, Math.max(0, bm.t - 0.035 * (j + 1))).add(sh); m.material.emissive.setHex(bm.dir > 0 ? PAL.ultrasound : 0xffd27f); });
+      bm.dot.material.emissive.setHex(bm.dir > 0 ? PAL.ultrasound : 0xffd27f);
     }
     // ИК-луч: импульсы света от источника к детектору; яркость падает с концентрацией (поглощение)
     for (const ry of rays) {
@@ -689,6 +920,8 @@ export function createViewer({ canvas, labels }) {
       o.material.emissive.setHex(0xff5a1a); o.material.emissiveIntensity = 0.15 + 1.2 * Math.max(0, Math.min(1, S.heat));
     }
     for (const r of parts) if (r.sim === 'lampOn') for (const o of r.meshes) o.material.emissiveIntensity = S.lampOff ? 0.05 : 1;
+    // электрохимический: электроды светятся током реакции — по концентрации у сенсора
+    for (const r of parts) if (r.sim === 'ecGlow' && !faultParts.has(r.pick) && selected !== r.pick) for (const o of r.meshes) { o.material.emissive.setHex(PAL.signal); o.material.emissiveIntensity = 0.05 + 1.2 * Math.max(0, Math.min(1, S.gasIn)); }
     for (const r of parts) if (r.sim === 'detMeas' || r.sim === 'detRef') for (const o of r.meshes) {
       if (faultParts.has(r.pick) || selected === r.pick) continue;
       const lvl = r.sim === 'detRef' ? (S.dirty ? 0.45 : 1) : S.ir * (S.dirty ? 0.45 : 1);
@@ -722,7 +955,7 @@ export function createViewer({ canvas, labels }) {
     ndc.set((e.clientX - rc.left) / rc.width * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
     const clipped = h => { const u = h.object.userData; if ((cut || u.cutaway) && h.point.z > cutPlane.constant) return true; return !cut && u.win > 0 && h.point.z > 0.5 && Math.abs(h.point.x) < u.win && (u.winTop === null || u.winTop === undefined || h.point.y < u.winTop); };
-    const hits = ray.intersectObjects(root.children, true).filter(h => h.object.isMesh && !h.object.userData.noPick && h.object.visible && !clipped(h) && !(xray && h.object.userData.shell));
+    const hits = ray.intersectObjects(root.children, true).filter(h => h.object.isMesh && !h.object.userData.noPick && h.object.visible && !clipped(h) && !(xray && h.object.userData.shell) && !h.object.userData.ghost);
     const pick = hits.length ? hits[0].object.userData.pick : null;
     select(pick); api.onPick && api.onPick(pick);
   });
@@ -733,22 +966,30 @@ export function createViewer({ canvas, labels }) {
   function resize() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
-    if (canvas.width !== Math.round(w * renderer.getPixelRatio()) || canvas.height !== Math.round(h * renderer.getPixelRatio())) {
-      renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+    const ins = insetTop + ':' + insetBot;
+    if (canvas.width !== Math.round(w * renderer.getPixelRatio()) || canvas.height !== Math.round(h * renderer.getPixelRatio()) || camera.userData.inset !== ins) {
+      // подпись сверху и ток снизу: рисуем часть «высокого» кадра — центр модели посередине видимой области между ними
+      const d = insetTop - insetBot, H2 = h + Math.abs(d);
+      renderer.setSize(w, h, false); camera.aspect = w / H2;
+      if (d) camera.setViewOffset(w, H2, 0, d > 0 ? 0 : -d, w, h); else camera.clearViewOffset();
+      camera.userData.inset = ins; camera.updateProjectionMatrix();
     }
   }
   let running = true;
-  function step(dt) {
+  function step(dt, force) {
     const t = clock.elapsedTime;
+    if (!onScreen && !force) return;   // модель ушла с экрана (прокрутили к вкладкам) — не рисуем
     resize();
     explodeT += (explodeTo - explodeT) * Math.min(1, dt * 6);
     if (Math.abs(explodeTo - explodeT) < 0.002) explodeT = explodeTo;
     const e = explodeT * explodeT * (3 - 2 * explodeT);
     for (const r of parts) r.group.position.copy(r.home).addScaledVector(r.ex, e);
-    camStep(dt); simFrame(dt); tint(t); controls.update();
+    camStep(dt); tint(t); simFrame(dt); controls.update();
     renderer.render(scene, camera);
     placeLabels();
+    if ((chartT += dt) > 0.1 || force) { chartT = 0; drawChart(); }
   }
+  if ('IntersectionObserver' in window) new IntersectionObserver(es => { onScreen = es[es.length - 1].isIntersecting; }).observe(canvas);
   function loop() {
     if (!running) return;
     requestAnimationFrame(loop);
@@ -764,14 +1005,31 @@ export function createViewer({ canvas, labels }) {
     setXray(on) { xray = !!on; applyLook(); },
     setLabels(on) { showLabels = !!on; },
     select, setSim,
-    setFaultParts(ids) { faultParts = new Set(ids); },
+    // неисправность на одной детали из повтора: «pp#1» — пара датчиков пути 2 (номер повтора k; у одного луча — последний есть)
+    setFaultParts(ids) {
+      faultParts = new Set(); faultRecs = new Set();
+      for (const id of ids || []) {
+        const [pick, kk] = String(id).split('#');
+        if (kk === undefined) { faultParts.add(pick); continue; }
+        const items = byPick.has(pick) ? byPick.get(pick).items : [], kmax = Math.max(0, ...items.map(r => r.k));
+        items.filter(r => r.k === Math.min(Number(kk), kmax)).forEach(r => faultRecs.add(r));
+      }
+    },
     focus(ids) { focusSet = new Set(ids || []); },
     reset() { frame(explodeTo, true, false); },
     info(id) { return byPick.get(id) || null; },
     picks() { return [...byPick.values()].map(p => ({ id: p.id, name: p.name, doc: p.doc })); },
     // для проверки без анимации (Playwright): остановить цикл и шагать вручную; сколько деталей уходит в разнесённом виде
     pause(on) { running = !on; if (!on) { clock.getDelta(); loop(); } },
-    tick(dt = 1 / 30, n = 1) { for (let i = 0; i < n; i++) step(dt); },
+    tick(dt = 1 / 30, n = 1) { for (let i = 0; i < n; i++) step(dt, true); },
+    // принцип работы: шаг шаблона (tpl.principle[i]) или null — выйти; камера наезжает на детали шага
+    // поля кадра сверху и снизу (подпись шага и ток); 0 — снова по кнопкам вида и току (autoInset)
+    setInsetTop(px, bot) { insetManual = (px || 0) > 0 || (bot || 0) > 0; insetTop = Math.max(0, Math.round(px || 0)); insetBot = Math.max(0, Math.round(bot || 0)); if (!insetManual) autoInset(); resize(); },
+    setPrinciple(stepDef) {
+      prinRaw = stepDef || null; prin = prinRaw ? evalPrin(prinRaw) : null; keep = null;
+      makePins(); applyLook(); drawChart();
+      if (prin) frame(explodeTo, true, false); else if (home) camAnim = { p0: camera.position.clone(), t0: controls.target.clone(), p1: home.pos.clone(), t1: home.target.clone(), k: 0 };
+    },
     explodeStats() { return { parts: parts.length, moving: parts.filter(r => r.ex.lengthSq() > 1).length }; }
   });
   Object.defineProperty(api, 'triangles', { get: () => renderer.info.render.triangles });

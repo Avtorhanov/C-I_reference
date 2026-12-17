@@ -7,6 +7,7 @@
  * параметр с choice — выбор варианта (первичный элемент, вид сенсора), неисправность с when — только для своего варианта. */
 import { createViewer } from './viewer.js';
 import { createSim, defaults, checkRange, fmt } from './signal.js';
+import { qFromDp } from './sim/raschet.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -36,7 +37,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   let mine = {}; try { mine = JSON.parse(localStorage.getItem(KEY) || '{}').values || {}; } catch (e) {}
   const saveMine = () => { try { localStorage.setItem(KEY, JSON.stringify({ values: mine })); } catch (e) {} };
   const valueOf = p => mine[p.id] ?? dev.values[p.id]?.v ?? p.def;
-  const statusOf = p => mine[p.id] !== undefined ? ['me', 'введено вами'] : dev.values[p.id] ? ['doc', 'из документа, ' + dev.values[p.id].src] : ['nv', 'не проверено · размер шаблона'];
+  const statusOf = p => mine[p.id] !== undefined ? ['me', 'введено вами'] : dev.values[p.id] ? ['doc', 'из документа, ' + dev.values[p.id].src] : ['nv', p.text || p.choice ? 'не проверено · в документе не найдено' : 'не проверено · размер шаблона'];
   const allValues = () => Object.fromEntries(tpl.params.map(p => [p.id, valueOf(p)]));
   let vals = allValues();
   const numVals = () => Object.fromEntries(Object.entries(vals).filter(([, v]) => typeof v === 'number' || /^-?[\d.]+$/.test(String(v))).map(([k, v]) => [k, Number(v)]));
@@ -58,9 +59,75 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   })();
   let pics = []; try { pics = JSON.parse(localStorage.getItem('toir-3d-pics-' + dev.id) || '[]') || []; } catch (e) {}
   const viewer = createViewer({ canvas: $('#cv'), labels: $('#labels') });
-  const rebuild = () => viewer.build(tpl, vals, { names: legend.names });
+  const rebuild = () => { viewer.build(tpl, vals, { names: legend.names }); if (prin && prin.on) showStep(); };
+  let prin = null;
   rebuild();
   window.toir3d = viewer;   // для проверки в Playwright: toir3d.triangles
+
+  /* ---------- принцип работы (17.12): шаги шаблона tpl.principle — камера наезжает на детали шага, остальное почти
+   * прозрачно, на модели метки (P₁, P₂, сжатое сечение…), сверху подпись «что происходит» и живые числа расчёта.
+   * Кнопка и подпись создаются здесь (в 3d.html не нужны); стиль — переменные css/app.css. ---------- */
+  const stageBox = $('#stage');
+  // оформление — классы prin-btn, prin-cap (3d.html); здесь только разметка
+  const pBtn = document.createElement('button');
+  pBtn.type = 'button'; pBtn.className = 'prin-btn'; pBtn.setAttribute('aria-label', 'Принцип работы по шагам');
+  pBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Принцип работы';
+  const cap = document.createElement('div');
+  cap.className = 'prin-cap'; cap.hidden = true; cap.setAttribute('role', 'status');
+  cap.innerHTML = `<div class="ph"><b class="pt"></b><span class="pn"></span>
+    <button type="button" class="pp" aria-label="Предыдущий шаг">‹</button><button type="button" class="px" aria-label="Следующий шаг">›</button><button type="button" class="pc" aria-label="Закрыть">✕</button></div>
+    <div class="pbody"><p class="ptx"></p><div class="pnv"></div></div><div class="plv"></div>`;
+  stageBox.appendChild(pBtn); stageBox.appendChild(cap);
+  const q = sel => cap.querySelector(sel);
+  prin = { on: false, i: 0, live: '', part: null, short: false };
+  const prinSteps = () => (tpl.principle || []).filter(x => holds(x.when));
+  if (!prinSteps().length) pBtn.hidden = true;
+  function capTop() { const tb = document.querySelector('.vtools'); cap.style.top = (tb ? tb.offsetTop + tb.offsetHeight + 6 : 52) + 'px'; }
+  function showStep() {
+    const steps = prinSteps(); if (!steps.length) { setPrin(false); return; }
+    prin.i = Math.max(0, Math.min(steps.length - 1, prin.i));
+    const st0 = steps[prin.i];
+    q('.pt').textContent = st0.t; q('.pn').textContent = `${prin.i + 1}/${steps.length}`;
+    q('.ptx').textContent = st0.x; q('.pnv').textContent = st0.nv || ''; q('.pnv').hidden = !st0.nv;
+    q('.pp').disabled = prin.i === 0; q('.px').disabled = prin.i === steps.length - 1;
+    q('.pp').hidden = q('.px').hidden = q('.pn').hidden = false; q('.pbody').hidden = prin.short;
+    fitInset();
+    viewer.setPrinciple(st0);
+  }
+  // модель — под подписью: камера считает кадр по видимой части
+  const fitInset = () => { const ro = $('#readout'); viewer.setInsetTop(cap.hidden ? 0 : cap.offsetTop + cap.offsetHeight + 4, cap.hidden || !ro ? 0 : stageBox.clientHeight - ro.offsetTop + 4); };
+  function setPrin(on) {
+    prin.on = !!on && prinSteps().length > 0; prin.part = null;
+    pBtn.hidden = prin.on || !prinSteps().length; cap.hidden = !prin.on;
+    // в «принципе» модели нужно больше места: сцена выше (вкладки уходят ниже), на выходе — как было
+    stageBox.classList.toggle('prin-on', prin.on);
+    if (prin.on) {
+      capTop(); prin.short = false;
+      // газоанализатор без газа ничего не покажет: для показа — 40 % диапазона (ползунок «Работа» сдвигается)
+      if (work && tpl.sim === 'gaz' && !(work.st.c > 0)) { work.st.c = +(dev.signal.range.hi * 0.4).toFixed(1); const sl = document.querySelector('#workGen #c'); if (sl) sl.value = work.st.c; }
+      showStep();
+    } else { viewer.setInsetTop(0); viewer.setPrinciple(null); setTimeout(() => viewer.reset(), 80); }
+  }
+  // касание детали вне «принципа» — короткая подпись «что это и зачем» на модели (полностью — вкладка «Деталь»)
+  function showPartChip(id) {
+    if (prin.on) return;
+    const p = id && viewer.info(id);
+    if (!p) { cap.hidden = true; prin.part = null; return; }
+    prin.part = id; capTop();
+    const info = String(p.info || '').replace(/^По документу:[^.]*\.\s*/, '');
+    const first = (info.match(/^.*?[.!?](\s|$)/) || [info])[0].trim();
+    q('.pt').textContent = p.name; q('.ptx').textContent = first.length > 170 ? first.slice(0, 168).replace(/\s+\S*$/, '') + '…' : first;
+    q('.plv').textContent = ''; q('.pnv').hidden = true; q('.pbody').hidden = !first;
+    q('.pp').hidden = q('.px').hidden = q('.pn').hidden = true; cap.hidden = false;
+  }
+  pBtn.addEventListener('click', () => setPrin(true));
+  q('.pc').addEventListener('click', () => { if (prin.on) setPrin(false); else { viewer.select(null); cap.hidden = true; prin.part = null; } });
+  q('.pp').addEventListener('click', () => { prin.i--; showStep(); });
+  q('.px').addEventListener('click', () => { prin.i++; showStep(); });
+  q('.pt').addEventListener('click', () => { if (!prin.on) return; prin.short = !prin.short; q('.pbody').hidden = prin.short; fitInset(); viewer.reset(); });
+  addEventListener('resize', () => { if (!cap.hidden) { capTop(); if (prin.on) fitInset(); } });
+  // живые числа под подписью шага: ставит цикл расчёта (не чаще 10 раз в секунду)
+  const setLive = t => { if (prin.on && t !== prin.live) { prin.live = t; q('.plv').textContent = t; } };
 
   /* ---------- вид ---------- */
   const look = { explode: false, cut: false, xray: false, labels: false };
@@ -90,7 +157,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
       try { if (document.fullscreenElement) document.exitFullscreen(); else if (document.webkitFullscreenElement) document.webkitExitFullscreen(); } catch (e) {}
       if (!fromHistory && history.state && history.state.fs) history.back();
     }
-    setTimeout(() => viewer.reset(), 60);
+    setTimeout(() => { if (!cap.hidden) { capTop(); if (prin.on) fitInset(); } viewer.reset(); }, 60);
   }
   addEventListener('popstate', () => { if (document.body.classList.contains('fs')) setFull(false, true); });
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('fs')) setFull(false); });
@@ -121,6 +188,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
       if (now - uiT < 100) return; uiT = now;
       const ro = work.readout(r);
       $('#roI').textContent = ro.main; $('#roS').textContent = ro.sub;
+      if (prin.on) setLive(liveGen(r, ro));
       $('#readout').classList.toggle('alarm', !!ro.alarm); $('#readout').classList.toggle('warn', !!ro.warn);
       work.render(r);
     };
@@ -180,12 +248,27 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     $('#kState').textContent = r.limited ? 'упор по контуру' : STATE[r.state];
     $('#roI').textContent = `${fmt(r.I, 2)} мА`;
     $('#roS').textContent = `${fmt(r.sensed, 1)} ${s.unit} · ${r.limited ? 'упор по контуру' : STATE[r.state]}`;
+    if (prin.on) {
+      // расход по перепаду: Q/Qмакс = √(ΔP/ΔPвпи); ток — по настройке (линейная по ΔP или с корнем — тогда по Q)
+      const qv = qFromDp(st.dp, st.urv) * 100;
+      setLive(s.gauge ? `P ${fmt(st.dp, 1)} ${s.unit} → ${fmt(r.pct, 1)} % шкалы → ${fmt(r.I, 2)} мА`
+        : `ΔP ${fmt(st.dp, 1)} ${s.unit} → Q ≈ ${fmt(qv, 0)} % Qмакс → ${fmt(r.I, 2)} мА${st.transfer === 'sqrt' ? ' (корень)' : ''}`);
+    }
     const ro = $('#readout'); ro.classList.toggle('alarm', r.state === 'alarm' || off); ro.classList.toggle('warn', r.state === 'range' || r.limited);
     const html = r.notes.map(n => `<div class="note">${esc(n)}</div>`).join('');
     if ($('#notes').innerHTML !== html) $('#notes').innerHTML = html;
   }
   requestAnimationFrame(tick);
   return st;
+  }
+
+  // живая строка для расходомеров и газоанализатора — из того же расчёта, что вкладка «Работа»
+  function liveGen(r, ro) {
+    if (tpl.sim === 'uz' && r.beams && r.beams.length) { const b = r.beams[Math.floor(r.beams.length / 2)]; return `tAB ${fmt(b.tAB * 1e6, 2)} мкс · tBA ${fmt(b.tBA * 1e6, 2)} мкс · Δt ${fmt(b.dt * 1e9, 0)} нс → ${fmt(r.Q, 1)} м³/ч`; }
+    if (tpl.sim === 'vihr') return `f = ${fmt(r.fSeen, 1)} Гц → Q ${fmt(r.Q, 2)} м³/ч → ${fmt(r.I, 2)} мА`;
+    if (tpl.sim === 'termo') return `нагрев ${fmt(r.Pseen, 2)} Вт → ${fmt(r.Qm, 1)} кг/ч → ${fmt(r.I, 2)} мА`;
+    if (tpl.sim === 'gaz') return `у сенсора ${fmt(r.cin, 1)} ${dev.signal.range.unit} → ${fmt(r.I, 2)} мА`;
+    return ro.main + (ro.sub ? ' · ' + ro.sub : '');
   }
 
   /* ---------- неисправности ---------- */
@@ -203,8 +286,8 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   function faultCard(f) {
     const on = st.faults.has(f.id);
     return `<div class="fault${on ? ' on' : ''}"><div class="h"><b>${esc(f.name)}</b><button type="button" class="sw" data-f="${f.id}" aria-pressed="${on}" aria-label="${on ? 'Выключить' : 'Включить'}: ${esc(f.name)}"></button></div>
-      <p>${esc(f.what)}</p><p><b style="color:var(--lbl);font-size:12.5px">Что проверить:</b> ${esc(f.check)}</p><div>${faultSrc(f)}</div>
-      <div class="row">${searchBtn(f.search)}<button type="button" data-show="${f.parts[0]}">Показать деталь</button></div></div>`;
+      <p>${esc(f.what)}</p><p><b class="chk">Что проверить:</b> ${esc(f.check)}</p><div>${faultSrc(f)}</div>
+      <div class="row">${searchBtn(f.search)}<button type="button" data-show="${f.parts[0].split('#')[0]}">Показать деталь</button></div></div>`;
   }
   function renderFaults() {
     for (const f of tpl.faults) if (!holds(f.when)) st.faults.delete(f.id);   // неисправность чужого варианта (другой сенсор) снимается
@@ -218,26 +301,26 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   function renderPart() {
     const p = picked && viewer.info(picked);
     if (!p) { $('#partBox').innerHTML = '<p class="empty">Коснитесь детали на модели или подписи.</p>' + docHtml(); return; }
-    const faults = tpl.faults.filter(f => f.parts.includes(p.id) && holds(f.when));
+    const faults = tpl.faults.filter(f => f.parts.some(x => x.split('#')[0] === p.id) && holds(f.when));
     const dims = tpl.params.filter(x => x.parts.includes(p.id));
-    $('#partBox').innerHTML = `<section class="panel"><h2>Деталь</h2><b style="font-size:18px">${esc(p.name)}</b><p style="margin:8px 0 12px;color:var(--sub);font-size:14px;line-height:1.45">${esc(p.info)}</p>
+    $('#partBox').innerHTML = `<section class="panel"><h2>Деталь</h2><b class="part-name">${esc(p.name)}</b><p class="part-info">${esc(p.info)}</p>
       ${p.search ? `<button type="button" class="primary wide" data-q="${esc(p.search)}">Найти в справочнике</button><p class="src">Вопрос «${esc(p.search)}» по прибору ${esc(dev.device)}.</p>` : ''}</section>
-      ${dims.length ? `<section class="panel"><h2>Размеры</h2>${dims.map(d => `<div class="meta" style="padding:4px 0"><span>${esc(d.sym ? d.sym + ' — ' : '')}${esc(d.name)}</span><b class="mono">${esc(choiceName(d))}${d.unit && !d.choice ? ' ' + d.unit : ''}</b></div><span class="tag ${statusOf(d)[0]}">${esc(statusOf(d)[1])}</span>`).join('')}
-        <button type="button" class="wide" style="margin-top:10px" data-tab="dims">Изменить размеры</button></section>` : ''}
-      ${faults.length ? `<h2 class="cap" style="margin:4px 2px 8px">Неисправности на этой детали</h2>${faults.map(faultCard).join('')}` : ''}`;
+      ${dims.length ? `<section class="panel"><h2>Размеры</h2>${dims.map(d => `<div class="meta tight"><span>${esc(d.sym ? d.sym + ' — ' : '')}${esc(d.name)}</span><b class="mono">${esc(choiceName(d))}${d.unit && !d.choice ? ' ' + d.unit : ''}</b></div><span class="tag ${statusOf(d)[0]}">${esc(statusOf(d)[1])}</span>`).join('')}
+        <button type="button" class="wide mt" data-tab="dims">Изменить размеры</button></section>` : ''}
+      ${faults.length ? `<h2 class="cap sec">Неисправности на этой детали</h2>${faults.map(faultCard).join('')}` : ''}`;
   }
   // рисунки документа и подписи к ним: что из них есть на модели (нажатие — показать деталь)
   function docHtml() {
     const rows = legend.rows.filter(r => r.n).slice(0, 40);
-    if (!pics.length && !rows.length) return dev.user ? '<p class="src" style="margin:10px 2px">В тексте документа не нашлось подписей к рисункам устройства — названия деталей по шаблону.</p>' : '';
+    if (!pics.length && !rows.length) return dev.user ? '<p class="src lead">В тексте документа не нашлось подписей к рисункам устройства — названия деталей по шаблону.</p>' : '';
     const byPage = new Map(); rows.forEach(r => { if (!byPage.has(r.p)) byPage.set(r.p, []); byPage.get(r.p).push(r); });
     const names = new Map(viewer.picks().map(x => [x.id, x.name]));
     return `<section class="panel"><h2>Как в документе</h2>
-      ${pics.map(x => `<figure style="margin:0 0 12px"><img src="${x.src}" alt="" style="width:100%;border-radius:10px;background:#fff"><figcaption class="src">${esc(x.cap || 'Рисунок')} · с. ${x.p}</figcaption></figure>`).join('')}
-      ${[...byPage].map(([pg, rs]) => `<p class="src" style="margin:6px 0 4px">Подписи к рисунку, с. ${pg}:</p>${rs.map(r => `<div class="meta" style="padding:4px 0"><span>${esc(r.n)}  ${esc(r.t)}</span>${r.pick && names.has(r.pick) ? `<button type="button" data-show="${esc(r.pick)}">На модели</button>` : '<b class="mono" style="color:var(--sub)">нет на модели</b>'}</div>`).join('')}`).join('')}
+      ${pics.map(x => `<figure class="docfig"><img src="${x.src}" alt=""><figcaption class="src">${esc(x.cap || 'Рисунок')} · с. ${x.p}</figcaption></figure>`).join('')}
+      ${[...byPage].map(([pg, rs]) => `<p class="src lead">Подписи к рисунку, с. ${pg}:</p>${rs.map(r => `<div class="meta tight"><span>${esc(r.n)}  ${esc(r.t)}</span>${r.pick && names.has(r.pick) ? `<button type="button" data-show="${esc(r.pick)}">На модели</button>` : '<b class="mono dimmed">нет на модели</b>'}</div>`).join('')}`).join('')}
       <p class="src">Названия деталей на модели взяты из этих подписей. Форма — по шаблону и признакам из текста, это не чертёж.</p></section>`;
   }
-  viewer.onPick = id => { picked = id; renderPart(); if (id) tab('part'); };
+  viewer.onPick = id => { picked = id; renderPart(); if (id) tab('part'); showPartChip(id); };
   renderPart();
 
   /* ---------- размеры ---------- */
@@ -253,7 +336,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     };
     // сначала конструкция (исполнение, корпус, число лучей… — признаки из текста документа), потом размеры
     const cons = tpl.params.filter(p => p.cons), dims = tpl.params.filter(p => !p.cons);
-    $('#dimList').innerHTML = (cons.length ? `<h2 class="cap" style="margin:6px 2px 8px">Конструкция по документу</h2>${cons.map(one).join('')}<h2 class="cap" style="margin:16px 2px 8px">Размеры</h2>` : '') + dims.map(one).join('');
+    $('#dimList').innerHTML = (cons.length ? `<h2 class="cap sec">Конструкция по документу</h2>${cons.map(one).join('')}<h2 class="cap sec">Размеры</h2>` : '') + dims.map(one).join('');
   }
   renderDims();
   let rebuildT = 0;
@@ -283,7 +366,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
       if (!hasApp) { toast('Здесь справочника нет — откройте модель из приложения: кнопка 3D в меню.'); return; }
       location.href = `index.html?q=${encodeURIComponent(b.dataset.q)}&pribor=${encodeURIComponent(dev.device)}`;
     }
-    else if (b.dataset.show) { picked = b.dataset.show; viewer.select(picked); renderPart(); tab('part'); }
+    else if (b.dataset.show) { picked = b.dataset.show; viewer.select(picked); renderPart(); tab('part'); showPartChip(picked); }
     else if (b.dataset.tab && !b.closest('.tabs3')) tab(b.dataset.tab);
   });
 })();

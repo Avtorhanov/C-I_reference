@@ -5,6 +5,8 @@
 import { uzDefaults, uzSim, vihrDefaults, vihrSim, gazDefaults, gazSim, termoDefaults, termoSim, GASES, fmt } from './raschet.js';
 
 const num = v => Number(String(v).replace(',', '.'));
+// диапазон с единицами не переносится: неразрывный пробел и соединители слова вокруг «–» и «/» (без CSS)
+const nb = t => t.replace(/ /g, '\u00a0').replace(/[–/]/g, c => '\u2060' + c + '\u2060');
 const kv = items => `<div class="kv">${items.map(([id, t]) => `<div><small>${t}</small><b id="${id}">—</b></div>`).join('')}</div>`;
 const slider = (id, label, min, max, step, val) => `<div class="f"><label for="${id}">${label} <span id="${id}V"></span></label><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"></div>`;
 
@@ -44,13 +46,13 @@ export function createWork({ dev, tpl, el, esc }) {
       render(r) {
         setText('vV', `${fmt(st.v, 1)} м/с`); setText('tauV', `${fmt(st.tau, 1)} с`);
         setText('kQ', `${fmt(r.Q, 1)} м³/ч`); setText('gI', `${fmt(r.I, 2)} мА`); setText('kVm', `${fmt(r.vm, 2)} м/с`);
-        setText('kSt', r.state === 'alarm' ? 'ошибка' : r.state === 'warn' ? 'внимание' : 'норма');
+        setText('kSt', r.state === 'alarm' ? 'ошибка' : r.state === 'warn' ? 'внимание' : r.state === 'range' ? 'выше шкалы' : 'норма');
         const b = r.beams[Math.floor(r.beams.length / 2)]; setText('kAB', `${fmt(b.tAB * 1e6, 3)} мкс`); setText('kBA', `${fmt(b.tBA * 1e6, 3)} мкс`); setText('kDt', `${fmt(b.dt * 1e9, 1)} нс`);
         setText('kCh', r.beams.map((x, i) => `${i + 1}:${x.on ? '✓' : '✕'}`).join(' '));
         paintNotes(r);
       },
       view: r => ({ flow: Math.max(-1.2, Math.min(1.2, st.v / 6)), beams: r.beams.map(b => ({ on: b.on, k: b.k })), empty: st.faults.has('empty') }),
-      readout: r => ({ main: `${fmt(r.I, 2)} мА`, sub: `${fmt(r.Q, 1)} м³/ч${r.msg ? ' · ' + r.msg : ''}`, alarm: r.state === 'alarm', warn: r.state === 'warn' }),
+      readout: r => ({ main: `${fmt(r.I, 2)} мА`, sub: `${fmt(r.Q, 1)} м³/ч${r.msg ? ' · ' + r.msg : ''}`, alarm: r.state === 'alarm', warn: r.state === 'warn' || r.state === 'range' }),
       // три строки, как у конвертора с трёхстрочным дисплеем: значение, единицы, маркер ▼ под «расход»; лишние строки отрежет просмотр по числу строк дисплея
       lcd: r => `${fmt(r.Q, 1)}\nм³/ч${r.msg ? ' ' + r.msg.slice(0, 10) : ''}\n▼`
     };
@@ -58,9 +60,9 @@ export function createWork({ dev, tpl, el, esc }) {
 
   if (tpl.sim === 'vihr') {
     const st = vihrDefaults(dev), sim = vihrSim(dev);
-    const meds = Object.keys(s.ranges).map(k => `<button type="button" data-m="${k}">${{ liq: 'Жидкость', gas: 'Газ', steam: 'Пар' }[k]} ${fmt(s.ranges[k][0], 1)}–${fmt(s.ranges[k][1])} м/с</button>`).join('');
+    const meds = Object.keys(s.ranges).map(k => `<button type="button" data-m="${k}">${{ liq: 'Жидкость', gas: 'Газ', steam: 'Пар' }[k]} ${nb(`${fmt(s.ranges[k][0], 1)}–${fmt(s.ranges[k][1])} м/с`)}</button>`).join('');
     const vTop = m => +((s.ranges[m] || s.ranges.liq || Object.values(s.ranges)[0])[1] * 1.2).toFixed(1);   // ползунок — по диапазону выбранной среды
-    el.innerHTML = `<div class="lab">Среда</div><div class="seg" id="segMed">${meds}</div><div style="margin-bottom:10px">${src('Диапазоны скорости', s.rangeSrc)}</div>`
+    el.innerHTML = `<div class="lab">Среда</div><div class="seg" id="segMed">${meds}</div><div style="margin-bottom:10px">${/^диапазоны скорости/i.test(s.rangeSrc || '') ? src(s.rangeSrc.charAt(0).toUpperCase() + s.rangeSrc.slice(1)) : src('Диапазоны скорости', s.rangeSrc)}</div>`
       + slider('v', 'Скорость потока', 0, vTop(st.medium), 0.1, st.v.toFixed(1))
       + kv([['kF', 'Частота вихрей f'], ['kQ', 'Расход'], ['gI', 'Ток'], ['kK', 'K, имп/л']])
       + `<div id="notesG"></div>
