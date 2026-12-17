@@ -10,8 +10,7 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="ТОиР">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/fonts.css">
 <style>
 /* VOICE: рабочий инструмент наладчика — коротко, по делу, без украшений.
    IDEA: строка поиска справочника как пульт: вопрос своими словами → фрагмент документа со страницей.
@@ -200,7 +199,7 @@ footer p{margin:0 0 6px}
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="js/pdfjs/pdf.min.js"></script>
 <script src="js/search/engine.js"></script>
 <script src="js/ocr/ocr.js"></script>
 <script>
@@ -209,7 +208,7 @@ const $ = s => document.querySelector(s);
 const { Engine, DEFAULT_SYNONYMS, SYNONYMS_VERSION, esc, tokenize, cleanOcr, shiftedCyr, unshiftCyr } = window.OfflineSearch;
 const E = new Engine(), docs = new Map(), files = new Map(), pdfCache = new Map();
 const PDF = () => window.pdfjsLib, OCR = () => window.PageOCR;
-if (PDF()) PDF().GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+if (PDF()) PDF().GlobalWorkerOptions.workerSrc = new URL('js/pdfjs/pdf.worker.min.js', location.href).href;
 let db = null, last = null, view = null, timer = null;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const title = c => [c.title || (c.kind === 'pdf' ? 'Начало документа' : c.kind === 'image' ? 'Текст на фото' : c.text.split('\n')[0].slice(0, 80)), c.sub].filter(Boolean).join(' › ');

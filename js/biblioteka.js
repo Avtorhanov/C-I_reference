@@ -11,7 +11,7 @@
 (function () {
   'use strict';
   const { Engine, DEFAULT_SYNONYMS, SYNONYMS_VERSION, cleanOcr } = window.OfflineSearch;
-  const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const PDFJS_WORKER = new URL('js/pdfjs/pdf.worker.min.js', location.href).href; // pdf.js 3.11.174 лежит в репозитории: без сети
   const E = new Engine(), docs = new Map(), files = new Map(), pdfCache = new Map();
   const PDF = () => { const L = window.pdfjsLib; if (L && L.GlobalWorkerOptions && !L.GlobalWorkerOptions.workerSrc) L.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; return L; };
   const OCR = () => window.PageOCR;

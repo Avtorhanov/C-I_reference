@@ -1,6 +1,6 @@
 /* Service worker: приложение работает без интернета.
  * Оболочка приложения (справочник index.html и стенд поиска poisk.html) берётся из кэша.
- * Модуль чтения PDF (pdf.js с cdnjs) кэшируется при первом открытии и дальше берётся из кэша.
+ * Модуль чтения PDF (pdf.js 3.11.174, js/pdfjs/) и шрифты (fonts/) лежат в приложении — сеть не нужна (с toir-v17).
  * Распознавание (js/ocr/, js/vendor/, ~40 МБ: Tesseract и PP-OCRv5 с моделями) скачивается в кэш при установке,
  * не задерживая её; если сеть оборвалась — докачивается при первом распознавании и дальше берётся из кэша.
  * При изменении файлов приложения увеличьте номер версии ниже.
@@ -22,14 +22,29 @@
  * toir-v15: 3D по конструкции из документа — признаки из текста (исполнение, корпус, число лучей, клавиши, вводы…),
  *           подписи к рисункам → названия деталей, рисунки и цвет корпуса из документа; разнесённый вид у всех шаблонов;
  *           новые шаблоны: датчик давления, тепловой (термомассовый) расходомер.
+ * toir-v16: 3D — «Принцип работы» у всех шаблонов, единый вид (токены), разбор документа проверен на 8 руководствах.
+ * toir-v17: pdf.js 3.11.174 (js/pdfjs/) и шрифты IBM Plex (fonts/) в приложении — без cdnjs и Google Fonts.
  */
-var VERSION = 'toir-v16';
+var VERSION = 'toir-v17';
 var OCR_CACHE = 'toir-ocr-1';   // модели — в своём кэше: при обновлении приложения 40 МБ не скачиваются заново
 var SHELL = [
   './',
   'index.html',
   'poisk.html',
   'css/app.css',
+  'css/fonts.css',
+  'js/pdfjs/pdf.min.js',
+  'js/pdfjs/pdf.worker.min.js',
+  'fonts/ibm-plex-mono-cyrillic-500-normal.woff2',
+  'fonts/ibm-plex-mono-cyrillic-600-normal.woff2',
+  'fonts/ibm-plex-mono-latin-500-normal.woff2',
+  'fonts/ibm-plex-mono-latin-600-normal.woff2',
+  'fonts/ibm-plex-sans-cyrillic-400-normal.woff2',
+  'fonts/ibm-plex-sans-cyrillic-500-normal.woff2',
+  'fonts/ibm-plex-sans-cyrillic-600-normal.woff2',
+  'fonts/ibm-plex-sans-latin-400-normal.woff2',
+  'fonts/ibm-plex-sans-latin-500-normal.woff2',
+  'fonts/ibm-plex-sans-latin-600-normal.woff2',
   'js/biblioteka.js',
   'js/spravochnik.js',
   'js/search/engine.js',
@@ -72,18 +87,11 @@ var OCR_FILES = [
   'js/vendor/ort.wasm.min.js',
   'js/vendor/ort-wasm-simd.wasm'
 ];
-var PDFJS = [
-  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
-];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(
     caches.open(VERSION).then(function (c) {
-      return c.addAll(SHELL).then(function () {
-        // pdf.js — сразу, если есть сеть; иначе закэшируется при первом чтении PDF
-        return Promise.all(PDFJS.map(function (u) { return c.add(u).catch(function () {}); }));
-      });
+      return c.addAll(SHELL); // pdf.js и шрифты — в SHELL: лежат в репозитории, сеть не нужна
     }).then(function () {
       // модели распознавания — в фоне: установка их не ждёт; уже скачанные не качаются заново
       caches.open(OCR_CACHE).then(function (c) {
@@ -118,8 +126,7 @@ self.addEventListener('fetch', function (e) {
   var url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
 
-  if (url.origin === 'https://cdnjs.cloudflare.com' && url.pathname.indexOf('/ajax/libs/pdf.js/') === 0) { cacheFirst(e, e.request.url); return; }
-  if (url.origin !== location.origin) return; // остальные внешние ссылки (Диск, шрифты) не трогаем
+  if (url.origin !== location.origin) return; // внешние ссылки (скачивание по ссылке с Диска) не трогаем
 
   // Модели распознавания: кэш → сеть с сохранением (докачка после оборванной установки)
   if (/\/js\/ocr\/(tesseract|ppocr)\/|\/js\/vendor\//.test(url.pathname)) { cacheFirst(e, null, OCR_CACHE); return; }

@@ -14,8 +14,7 @@
 <meta name="apple-mobile-web-app-title" content="ТОиР">
 <!-- тема до первой отрисовки: без вспышки тёмного экрана в светлой теме -->
 <script>try{var t=localStorage.getItem('toir-tema');if(t==='"light"'){document.documentElement.dataset.theme='light';document.querySelector('meta[name=theme-color]').content='#eef3f9';}}catch(e){}</script>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/fonts.css">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -165,7 +164,7 @@
 <div class="toast" id="toast" role="status" hidden></div>
 <datalist id="devNames"></datalist>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="js/pdfjs/pdf.min.js"></script>
 <script src="js/search/engine.js"></script>
 <script src="js/ocr/ocr.js"></script>
 <script src="js/biblioteka.js"></script>

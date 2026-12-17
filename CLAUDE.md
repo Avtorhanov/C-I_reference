@@ -20,6 +20,7 @@ android/              APK: WebView + мост window.ToirAndroid (файлы и 
 js/search/engine.js   ядро поиска, без зависимостей; SYNONYMS_VERSION и стандартный словарь здесь
 js/ocr/               распознавание: ocr.js, tess-worker.js, pp-worker.js; модели tesseract/, ppocr/
 js/vendor/            ONNX Runtime Web 1.18.0 — без проверки на iPhone и в APK не менять
+js/pdfjs/, fonts/     pdf.js 3.11.174 и шрифты IBM Plex — локально, без сети
 sw.js                 офлайн: VERSION (кэш приложения), OCR_CACHE (кэш моделей)
 proverka-fajlov.html  тестовая страница доступа к файлам
 tests/                наборы вопросов, библиотеки, check.js, vse.js, эталон itog/
@@ -40,10 +41,11 @@ docs/                 документы проекта, карточки при
 
 ## Изменения приложения
 - Изменил файлы приложения — увеличить `VERSION` в sw.js; заменил модели — ещё `OCR_CACHE`.
-- Проверка страницы в браузере в песочнице Claude: cdnjs закрыт, pdf.js подменять через Playwright route на pdfjs-dist 6.2 из /opt/npm-tools; service worker выключать (`serviceWorkers: 'block'`). Playwright: `PLAYWRIGHT=/opt/npm-tools/node_modules/playwright CHROME=/usr/bin/google-chrome`.
+- Без сети: pdf.js 3.11.174 — js/pdfjs/, шрифты IBM Plex — fonts/ + css/fonts.css (с 17.12, toir-v17). Внешних CDN и Google Fonts в приложении нет — не добавлять.
+- Проверка страницы в браузере в песочнице Claude: pdf.js берётся из js/pdfjs, подмена не нужна; service worker выключать (`serviceWorkers: 'block'`). Playwright: `/opt/node-tools/node_modules/playwright` (или `PLAYWRIGHT=…`), `chromium.launch()` без параметров.
 - Стенд распознавания: `node tools/ocr-stend/run.js --profiles scan200,photoHard --engines auto,tess,pp`.
 - Чтение PDF и очередь распознавания есть в двух местах: js/biblioteka.js (приложение) и poisk.html (стенд). Правишь одно — перенеси в другое.
-- Проверка приложения в Playwright: те же правила, pdf.js 6.2 подставляется после загрузки страницы (ядро берёт window.pdfjsLib при первом чтении PDF); окно 390×844, isMobile, hasTouch.
+- Проверка приложения в Playwright: те же правила; окно 390×844, isMobile, hasTouch. tools/vygruzka.js по-прежнему подставляет pdfjs-dist 6.2 (PDFJS=<папка>), если он есть.
 - APK локально не собрать (нет Android SDK и сети): пушить ветку и смотреть сборку через `gh api repos/Avtorhanov/C-I_reference/actions/runs?branch=<ветка>`; скачать APK — `gh api -H "Accept: application/octet-stream" repos/…/releases/assets/<id>` (gh release download не работает). Мост ToirAndroid в Playwright имитируется через addInitScript, /saf — своим сервером.
 - Код пользователю — целыми файлами с путём в репозитории.
 
