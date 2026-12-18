@@ -31,6 +31,11 @@
     { "id": "korpus-pryamougolnyj", "gen": "korpus-pryamougolnyj" },
     { "id": "korobka-klemmnaya", "gen": "korobka-klemmnaya" },
     { "id": "kronshtejn-konvertora", "gen": "kronshtejn-konvertora" },
-    { "id": "kabel-signalnyj", "gen": "kabel-signalnyj" }
+    { "id": "kabel-signalnyj", "gen": "kabel-signalnyj" },
+    { "id": "korpus-manometra", "gen": "korpus-manometra" },
+    { "id": "trubka-burdona", "gen": "trubka-burdona" },
+    { "id": "silfon", "gen": "silfon" },
+    { "id": "peredatochnyj-mekhanizm", "gen": "peredatochnyj-mekhanizm" },
+    { "id": "cifferblat-strelka", "gen": "cifferblat-strelka" }
   ]
 }

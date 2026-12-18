@@ -34,6 +34,11 @@
 | korobka-klemmnaya | типовое, не из документа | не проверено; резьба отверстия — по обозначению | — |
 | kronshtejn-konvertora | типовое, не из документа | не проверено | — |
 | kabel-signalnyj | типовое | не проверено | — |
+| korpus-manometra | типовое, не из документа (корпус-стакан, ободок, стекло) | диаметр — из документа через шаблон; остальное не проверено | — |
+| trubka-burdona | типовое, не из документа (трубка овального сечения на 270°, держатель, наконечник, тяга; кинематика — js/model3d/sim/manometr.js) | не проверено; смещение конца на модели увеличено | — |
+| silfon | типовое, не из документа (сильфон, основание, шток, тяга) | не проверено; ход дна на модели увеличен | — |
+| peredatochnyj-mekhanizm | типовое, не из документа (трибко-секторный механизм, волосок) | не проверено; передаточное число — типовое | — |
+| cifferblat-strelka | типовое, не из документа (шкала 270° рисуется по параметрам) | пределы шкалы, единица, класс точности — из документа через шаблон, иначе не проверено | — |
 
 ## Сторонний код
 - three.js r170 (MIT) — js/vendor/three; для деталей добавлены из examples/jsm: RoomEnvironment, RoundedBoxGeometry, BufferGeometryUtils, EffectComposer, RenderPass, ShaderPass, OutlinePass, OutputPass, Pass, MaskPass, CopyShader, OutputShader (см. js/vendor/three/SOURCES.txt).

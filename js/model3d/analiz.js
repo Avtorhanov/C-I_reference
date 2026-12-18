@@ -13,7 +13,8 @@
  * Чего в тексте нет, остаётся значением шаблона с пометкой «не проверено» — ничего не досочиняется.
  * Шаблоны: датчик разности давлений и расходомер переменного перепада (pdt-koplanarnyj), датчик давления
  * (datchik-davleniya), ультразвуковой (rashodomer-uz), вихревой (rashodomer-vihr) и тепловой (rashodomer-termo)
- * расходомеры, стационарный газоанализатор (gazoanalizator). Новый шаблон = запись в TEMPLATES + EXTRACT.
+ * расходомеры, стационарный газоанализатор (gazoanalizator), показывающий манометр (manometr, 18.12).
+ * Новый шаблон = запись в TEMPLATES + EXTRACT.
  * VERSION растёт при изменении разбора: модель старой версии справочник пересобирает по документу при открытии.
  * Готовые модели: встроенные (BUILTIN, js/model3d/pribory/*.json) и созданные по документам — localStorage
  * «toir-3d-modeli». 3d.html?model=<id> открывает созданную.
@@ -48,6 +49,13 @@
     id: 'gazoanalizator', kind: 'Газоанализатор стационарный', short: 'газ',
     sure: new RegExp(`газоанализатор|газосигнализатор|газоизмерительн|детектор${W}*\\s+газа|gas\\s+detector|%\\s?нкпр|%\\s?нпв|(?<![a-z])lel(?![a-z])|поверочн${W}+\\s+газов${W}+\\s+смес|(?<![а-яё])пгс(?![а-яё])`, 'gi'),
     hint: new RegExp(`пеллистор|термокаталит|инфракрасн${W}*\\s+сенсор|электрохимическ${W}*\\s+(?:сенсор|ячейк)|фотоионизац|огнепреградител|smart-сенсор`, 'gi')
+  }, {
+    // показывающий манометр (трубка Бурдона, сильфон): «манометр» — кроме цифрового и электронного (датчик давления),
+    // дифманометра и дифференциального (перепадчик), образцового и грузопоршневого (средства поверки в чужих РЭ) и
+    // манометрического термометра
+    id: 'manometr', kind: 'Показывающий манометр', short: 'стрелка',
+    sure: new RegExp(`(?<!диф|дифференциальн${W}*\\s|цифров${W}*\\s|электронн${W}*\\s|образцов${W}*\\s|эталонн${W}*\\s|контрольн${W}*\\s|грузопоршнев${W}*\\s)манометр(?!ическ)(?!${W}*\\s+(?:цифров|электрон|дифференц))|мановакуумметр|тягонапоромер|(?<![а-яё])напоромер|(?<![а-яё])тягомер|трубк${W}*\\s+бурдона|трубчат${W}*\\s+пружин|сильфонн${W}*\\s+манометр|pressure\\s+gauge|bourdon`, 'gi'),
+    hint: new RegExp(`циферблат|показывающ|стрелк${W}*\\s+(?:прибор|манометр)|класс${W}*\\s+точности|сильфон|зубчат${W}*\\s+сектор|трибк|(?<![а-яё])мп(?![а-яё])\\d|(?<![а-яё])дм\\s?\\d{4}`, 'gi')
   }];
   // приборы, для которых шаблона формы пока нет: узнаём, чтобы не подсунуть чужую модель
   const OTHER = [
@@ -348,8 +356,35 @@
       const dl = linesN(doc, pages); if (dl) c.dl = dl;
       r = findPage(pages, /длина\s+вставной\s+трубки[\s\S]{0,160}?\n\s*(\d{3})\s+\d+/i); if (r) c.Lp = { v: num(r.m[1]), src: `${pageTag(doc, r.i)}: «Длина вставной трубки … ${r.m[1]} мм» (наименьшая из таблицы)` };
       return c;
+    },
+    // показывающий манометр: чувствительный элемент (сильфон или трубка Бурдона — что названо в тексте), штуцер, единица шкалы
+    'manometr'(doc, pages, text) {
+      const c = {};
+      const nb = count(text, /трубк[а-яё]*\s+бурдона|трубчат[а-яё]*\s+пружин|манометрическ[а-яё]*\s+пружин/gi), ns = count(text, /сильфон/gi);
+      let r;
+      if (ns > nb) { r = findPage(pages, /сильфон/i); if (r) c.el = cv(doc, r, 1); }
+      else if (nb) { r = findPage(pages, /трубк[а-яё]*\s+бурдона|трубчат[а-яё]*\s+пружин|манометрическ[а-яё]*\s+пружин/i); if (r) c.el = cv(doc, r, 0); }
+      const ra = findPage(pages, /радиальн[а-яё]*\s+(?:штуцер|присоедин|расположени)|штуцер[а-яё]*\s+радиальн/i), ax = findPage(pages, /осев[а-яё]*\s+(?:штуцер|присоедин|расположени)|штуцер[а-яё]*\s+осев|торцев[а-яё]*\s+штуцер/i);
+      if (ra && !ax) c.shtu = cv(doc, ra, 0); else if (ax && !ra) c.shtu = cv(doc, ax, 1);
+      const rg = manoRange(doc, pages); if (rg) c.ed = { v: rg.unit, src: rg.src };
+      return c;
     }
   };
+  // пределы шкалы манометра: «Диапазон показаний 0…1,6 МПа», «верхний предел измерений 1,6 МПа», «-0,1…0,15 МПа»
+  const MANO_U = [['кгс/см²', /кгс\s?\/\s?см/i], ['мм вод. ст.', /мм\s?вод/i], ['МПа', /мпа|mpa/i], ['кПа', /кпа|kpa/i], ['бар', /бар|bar/i], ['psi', /psi/i], ['Па', /па|pa/i]];
+  function manoRange(doc, pages) {
+    const U = '(кгс\\s?\\/\\s?см\\s?[2²]|мм\\s?вод[а-яё.]*\\s?ст\\.?|МПа|MPa|кПа|kPa|бар|bar|psi|Па|Pa)(?![а-яёa-z])';
+    const N = '([-−–]?\\s?\\d+(?:[.,]\\d+)?)';
+    const unitOf = t => (MANO_U.find(([, re]) => re.test(t)) || ['МПа'])[0];
+    let r = findLine(pages, /диапазон|предел|шкал|показани/i, new RegExp(`(?:от\\s*)?${N}\\s*(?:\\.\\.\\.|…|до|[-–—])\\s*${N}\\s*${U}`, 'i'));
+    if (r) {
+      const lo = num(r.m[1].replace(/[−–]/, '-')), hi = num(r.m[2].replace(/[−–]/, '-'));
+      if (hi > lo && isFinite(lo) && isFinite(hi)) return { lo, hi, unit: unitOf(r.m[3]), src: src(doc, r) };
+    }
+    r = findLine(pages, /верхн[а-яё]*\s+предел/i, new RegExp(`${N}\\s*${U}`, 'i'));
+    if (r) { const hi = num(r.m[1].replace(/[−–]/, '-')); if (hi > 0) return { lo: 0, hi, unit: unitOf(r.m[2]), src: src(doc, r) }; }
+    return null;
+  }
 
   /* ---------- ультразвуковой расходомер ---------- */
   function extractUz(doc, pages) {
@@ -454,7 +489,18 @@
     r = findPage(pages, /ламп[a-zа-яё]*\s+ФИД|чистк[a-zа-яё]*\s+ламп/i); if (r) f.faults.lamp = src(doc, r);
     return f;
   }
-  const EXTRACT = { 'pdt-koplanarnyj': (d, p, t) => extract(d, p, t), 'datchik-davleniya': (d, p, t) => extract(d, p, t), 'rashodomer-uz': extractUz, 'rashodomer-vihr': extractVihr, 'rashodomer-termo': extractTermo, 'gazoanalizator': extractGaz };
+  /* ---------- показывающий манометр ---------- */
+  function extractMano(doc, pages) {
+    const f = { faults: {} };
+    let r = findPage(pages, /трубк[а-яё]*\s+бурдона|трубчат[а-яё]*\s+пружин|манометрическ[а-яё]*\s+пружин|сильфон|чувствительн[а-яё]+\s+элемент/i); if (r) f.principle = { src: 'Чувствительный элемент в документе: ' + src(doc, r) };
+    const rg = manoRange(doc, pages); if (rg) f.range = rg;
+    r = findPage(pages, /класс[а-яё]*\s+точности[^\d\n]{0,24}(\d+(?:[.,]\d+)?)/i); if (r) { const v = num(r.m[1]); if (v >= 0.1 && v <= 6) f.cls = { v, src: src(doc, r) }; }
+    r = findPage(pages, /диаметр[а-яё]*\s+корпус[а-яё]*[^\d\n]{0,24}(\d{2,3})(?:[.,]\d)?\s*мм/i); if (r) { const v = num(r.m[1]); if (v >= 40 && v <= 250) f.D = { v, src: src(doc, r) }; }
+    r = findPage(pages, /пульсац/i); if (r) f.faults.wear = src(doc, r);
+    r = findPage(pages, /перегруз/i, /хранени|транспортир/i); if (r) f.faults.set = src(doc, r);
+    return f;
+  }
+  const EXTRACT = { 'pdt-koplanarnyj': (d, p, t) => extract(d, p, t), 'datchik-davleniya': (d, p, t) => extract(d, p, t), 'rashodomer-uz': extractUz, 'rashodomer-vihr': extractVihr, 'rashodomer-termo': extractTermo, 'gazoanalizator': extractGaz, 'manometr': extractMano };
 
   // числа из текста документа со страницами — датчики давления и разности давлений
   const NOTURL = /атмосферн|перегрузк|статическ|разрушающ|минус\s+\d|в\s+линии|line\s+pressure|%\s*(?:(?:от|of)\s+)?(?:впи|url)|\burl\s*\/|accuracy|static pressure|погрешн|влияни/i;   // это не верхний предел измерений («±0,05 % ВПИ / 1000 фунтов… для давления в линии»)
@@ -571,7 +617,8 @@
     nb: v => `${v} луч.`, layout: v => v ? 'лучи в вертикальной плоскости' : 'пути друг над другом', ver: v => v ? 'раздельное исполнение' : 'компактное исполнение', conv: () => 'круглый корпус с двумя крышками',
     dl: v => `дисплей ${v} стр.`, keys: v => `клавиш ${v}`, mag: () => 'магнитные датчики', ng: v => `кабельных вводов ${v}`, housing: v => ['круглый корпус', 'цилиндр, окно сверху', 'прямоугольный корпус'][v],
     lugs: () => 'проушины', stop: () => 'стопорный винт', capk: v => v ? 'крышка сенсора' : 'насадка', conn: v => ['штуцер с резьбой', 'NPT', 'фланец с мембраной'][v], hous: v => v ? 'корпус с разъёмом' : 'двухкамерный корпус',
-    ind: () => 'индикатор', ins: v => v ? 'встраиваемый датчик' : 'врезной датчик', Lp: v => `датчик ${v} мм`
+    ind: () => 'индикатор', ins: v => v ? 'встраиваемый датчик' : 'врезной датчик', Lp: v => `датчик ${v} мм`,
+    el: v => v ? 'сильфон' : 'трубка Бурдона', shtu: v => v ? 'осевой штуцер' : 'радиальный штуцер', ed: v => `шкала в ${v}`
   };
   function summary(a) {
     if (!a || !a.found) return [];
@@ -600,6 +647,10 @@
       if (f.St) out.push(`St ${fmt(f.St.v, 2)}`);
     } else if (a.template === 'rashodomer-termo') {
       if (f.principle) out.push('принцип: термическая дисперсия');
+    } else if (a.template === 'manometr') {
+      if (f.range) out.push(`шкала ${fmt(f.range.lo)}…${fmt(f.range.hi)} ${f.range.unit}`);
+      if (f.cls) out.push(`класс точности ${fmt(f.cls.v)}`);
+      if (f.D) out.push(`корпус Ø${fmt(f.D.v)} мм`);
     } else if (a.template === 'gazoanalizator') {
       if (f.sensors.length) out.push('сенсоры: ' + f.sensors.map(i => SENS[i]).join(', '));
       if (f.range) out.push(`диапазон 0–${fmt(f.range.hi)} ${f.range.unit}`);
@@ -686,6 +737,23 @@
             over: f.currents.over || { v: 20.5, src: 'ток выше диапазона 20,5 мА (NAMUR NE 43) — ' + NV }
           },
           t90
+        }
+      });
+    }
+    // показывающий манометр — расчёт js/model3d/sim/manometr.js; пределы шкалы, класс, диаметр — в параметры шаблона
+    if (a.template === 'manometr') {
+      const rg = f.range;
+      if (rg) { base.values.Pn = { v: rg.lo, src: rg.src }; base.values.Pv = { v: rg.hi, src: rg.src }; }
+      if (f.cls) base.values.kl = { v: f.cls.v, src: f.cls.src };
+      if (f.D) base.values.D = { v: f.D.v, src: f.D.src };
+      return Object.assign(base, {
+        isa: 'PI (предложение, в документе не указан)',
+        signal: {
+          unit: rg ? rg.unit : 'МПа',
+          lo: { v: rg ? rg.lo : 0, src: rg ? rg.src : 'нижний предел 0 — ' + NV },
+          hi: { v: rg ? rg.hi : 1.6, src: rg ? rg.src : 'шкала 0…1,6 МПа — ' + NV + '; задайте пределы своего прибора во вкладке «Размеры»' },
+          cls: f.cls ? { v: f.cls.v, src: f.cls.src } : { v: 1.5, src: 'класс точности 1,5 — ' + NV },
+          principle: f.principle || { src: 'чувствительный элемент в тексте не назван — показано типовое устройство, не проверено' }
         }
       });
     }
