@@ -195,5 +195,57 @@ for (const id of ['pdt-koplanarnyj', 'datchik-davleniya', 'rashodomer-uz', 'rash
 // ---------- библиотека деталей (18.12): реестр, порты, параметры, подвижные части, бюджет ----------
 await import('./detali.mjs').then(m => m.run(ok, near, { M3, dev, tplOf, detIO }));
 
+// ---------- термопреобразователь (ТС, ТП) в гильзе: вид по тексту документа, конструкция, расчёт (шаг 4) ----------
+{
+  const { ptR, ptT, tcE, TC, tpDefaults, tpSim } = await import('../js/model3d/sim/termopreobrazovatel.js');
+  const pdf = (name, pages) => ({ id: name, name, kind: 'pdf', pages });
+  // фрагменты по образцу карточки docs/kartochki/rosemount-644.md (не текст руководства)
+  const d644 = pdf('Датчики температуры Rosemount 644, Rosemount 3144Р. Руководство по эксплуатации', ['Датчики температуры Rosemount 644 и 3144Р: измерительный преобразователь и первичный преобразователь — термопреобразователь сопротивления Pt100 или термопара типов J, K, N, T.', 'Диагностика ПП: при обрыве или коротком замыкании первичного преобразователя выходной сигнал устанавливается в уровень аварии.\nСигнал отказа: низкий 3,75 мА, высокий 21,75 мА\nНасыщение: низкое 3,9 мА, высокое 20,5 мА\nДемпфирование 5 с', 'Стандартная конфигурация: Pt100 4-проводной, 4 мА = 0 °C, 20 мА = 100 °C. Преобразователь 644H монтируется в соединительную головку.']);
+  const a = M3.analyze(d644);
+  ok('Rosemount 644 → термопреобразователь (раньше — «шаблона нет»)', a.ok && a.template === 'termopreobrazovatel', a.template || a.why);
+  const c = a.found.cons;
+  ok('644: ТС Pt100, 4-проводная, преобразователь в головке, Rosemount', c.vid.v === 0 && c.ts.v === 0 && c.nw.v === 4 && c.ip.v === 1 && c.maker.v === 'Rosemount', c);
+  const m = M3.buildModel(a), s = m.signal;
+  ok('644: шкала 0…100 °C, авария 21,75 / 3,75, насыщение 20,5 / 3,9, демпфирование 5 с — со страницами', s.lrv.v === 0 && s.urv.v === 100 && s.alarm.hi === 21.75 && s.alarm.lo === 3.75 && s.sat.hi === 20.5 && s.sat.lo === 3.9 && s.damp.v === 5 && /^с\. 3/.test(s.lrv.src) && /^с\. 2/.test(s.alarm.src), s);
+  ok('644: обрыв и КЗ из документа', !!m.faults.open && !!m.faults.short);
+  const tp = M3.analyze(pdf('Термопреобразователь ТХА', ['Термопреобразователь ТХА-0193 (термопара тип K) с приварной защитной гильзой. Компенсация холодного спая.']));
+  ok('ТХА → термопара типа K, гильза приварная', tp.template === 'termopreobrazovatel' && tp.found.cons.vid.v === 1 && tp.found.cons.tc.v === 0 && tp.found.cons.gv.v === 1, tp.found && tp.found.cons);
+  const ts = M3.analyze(pdf('ТСП-100П', ['Термопреобразователь сопротивления ТСП, НСХ 100П, 3-проводная схема, резьбовая гильза М20×1,5.']));
+  ok('ТСП → ТС, 3-проводная, гильза резьбовая', ts.template === 'termopreobrazovatel' && ts.found.cons.vid.v === 0 && ts.found.cons.nw.v === 3 && ts.found.cons.gv.v === 0, ts.found && ts.found.cons);
+  // соседи не перехватываются: тепловой расходомер с термометрами сопротивления, датчик давления с датчиком температуры
+  ok('t-mass с термометрами Pt100 — тепловой расходомер', M3.analyze(pdf('Тепловой расходомер t-mass', ['Расходомер термомассовый t-mass. Два термометра сопротивления Pt100: нагреваемый и опорный. Принцип термической дисперсии.'])).template === 'rashodomer-termo');
+  ok('датчик давления со встроенным датчиком температуры — датчик давления', M3.analyze(pdf('Датчик давления Метран-150', ['Датчики давления Метран-150. Датчик избыточного давления, штуцер M20x1,5. Встроенный датчик температуры для компенсации.'])).template === 'datchik-davleniya');
+  // шаблон: связи деталей, принцип
+  const t = tplOf('termopreobrazovatel'), pk = await picksOf(t);
+  ok('термопреобразователь: у неисправностей и параметров есть детали', t.faults.every(f => f.parts.every(p => pk.has(p))) && t.params.every(p => p.parts.every(q => pk.has(q))));
+  const miss = t.principle.flatMap(st => [...st.focus, ...(st.ctx || []), ...(st.hl || [])].filter(x => !pk.has(x)));
+  ok('термопреобразователь: шаги «Принцип работы» ссылаются на детали', t.principle.length >= 3 && !miss.length, miss);
+  // МЭК 60751: Pt100 — 100 Ом при 0 °C, 138,51 при 100 °C, 60,26 при −100 °C; обратный пересчёт
+  ok('Pt100 по МЭК 60751: 0 / 100 / −100 °C → 100 / 138,51 / 60,26 Ом', near(ptR(0), 100, 1e-9) && near(ptR(100), 138.5055, 0.001) && near(ptR(-100), 60.2558, 0.001), [ptR(100), ptR(-100)]);
+  ok('Pt100: обратный пересчёт R → t (−150, 0, 420 °C)', [-150, 0, 420].every(x => near(ptT(ptR(x)), x, 1e-6)));
+  ok('Pt1000 = 10 × Pt100', near(ptR(250, 1000), 10 * ptR(250), 1e-9));
+  ok('ТП: ЭДС ~ разности рабочего и холодного спаев', near(tcE(500, 25, 0), TC[0].S * 475, 1e-12) && tcE(25, 25, 0) === 0);
+  const run = (vals, f, secs = 60, setup) => { const st = tpDefaults(m); st.tau = 0; st.damp = 0; if (setup) setup(st); const sim = tpSim(m); let r; for (let x = 0; x < secs; x += 0.1) r = sim.step(st, 0.1, vals); return r; };
+  let r = run({ vid: 0, ts: 0, nw: 4 }, null, 1, st => { st.T = 50; st.Rl = 10; });
+  ok('ТС 4-проводная: 50 °C → 12 мА, линия не мешает', near(r.pv, 50, 1e-6) && near(r.I, 12, 1e-6), [r.pv, r.I]);
+  r = run({ vid: 0, ts: 0, nw: 2 }, null, 1, st => { st.T = 50; st.Rl = 5; });
+  ok('ТС 2-проводная: 2 × 5 Ом → около +26 °C', near(r.pv - 50, 26, 0.7), r.pv);
+  r = run({ vid: 0, ts: 0, nw: 4 }, null, 1, st => { st.T = 50; st.faults.add('open'); });
+  ok('обрыв ТС → ток аварии из документа 21,75 мА', near(r.I, 21.75) && r.state === 'alarm', r.I);
+  r = run({ vid: 0, ts: 0, nw: 4 }, null, 1, st => { st.T = 50; st.faults.add('short'); st.level = 'lo'; });
+  ok('КЗ ТС, низкий уровень → 3,75 мА', near(r.I, 3.75), r.I);
+  r = run({ vid: 1, tc: 0 }, null, 1, st => { st.T = 80; st.Tamb = 35; });
+  ok('ТП: компенсация холодного спая — показание не зависит от температуры головки', near(r.pv, 80, 1e-9) && near(r.E, TC[0].S * 45, 1e-12), [r.pv, r.E]);
+  r = run({ vid: 0, ts: 0, nw: 4 }, null, 1, st => { st.T = 150; });
+  ok('выше ВПИ → насыщение 20,5 мА', near(r.I, 20.5) && r.state === 'range', r.I);
+  { // гильза: через τ — 63 % скачка; с отложениями — медленнее
+    const st = tpDefaults(m); st.damp = 0; st.tau = 10; st.T = 0; const sim = tpSim(m); sim.step(st, 0.1, { vid: 0 });
+    st.T = 100; let q; for (let x = 0; x < 10 - 1e-9; x += 0.05) q = sim.step(st, 0.05, { vid: 0 });
+    const st2 = tpDefaults(m); st2.damp = 0; st2.tau = 10; st2.T = 0; const sim2 = tpSim(m); sim2.step(st2, 0.1, { vid: 0 });
+    st2.faults.add('dirt'); st2.T = 100; let q2; for (let x = 0; x < 10 - 1e-9; x += 0.05) q2 = sim2.step(st2, 0.05, { vid: 0 });
+    ok('гильза τ = 10 с: через 10 с — ~63 % скачка; отложения — медленнее', near(q.Tw, 63.2, 0.5) && q2.Tw < q.Tw * 0.5, [q.Tw, q2.Tw]);
+  }
+}
+
 console.log(bad ? `\nОшибок: ${bad}` : '\nВсё сходится');
 process.exit(bad ? 1 : 0);

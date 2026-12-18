@@ -4,6 +4,7 @@
  * Вкладки: работа (сигнал и настройка), неисправности, размеры (спросить недостающее), деталь (поиск в справочнике).
  * Введённые размеры хранятся на телефоне: localStorage «toir-3d-<id прибора>».
  * С 16.12: у шаблона поле sim — dp (датчик разности давлений, js/model3d/signal.js), uz, vihr, gaz (js/model3d/sim/);
+ * termop — термопреобразователь (js/model3d/sim/termopreobrazovatel.js, своя панель «Работа»);
  * параметр с choice — выбор варианта (первичный элемент, вид сенсора), неисправность с when — только для своего варианта. */
 import { createViewer } from './viewer.js';
 import { loadLib, partsMeta } from './detali.js';
@@ -256,7 +257,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   const srcAllHtml = `Прибор: ${esc(dev.name)}${dev.maker ? ', ' + esc(dev.maker) : ''}. Документ: ${esc(dev.doc)}.${dev.card ? ` Карточка: ${esc(dev.card)}.` : ''}<br><br>${esc(dev.about)}<br><br>${esc(tpl.about)}`;
   if (generic) {
     $('#workDP').hidden = true; $('#workGen').hidden = false;
-    const { createWork } = await import('./sim/paneli.js');
+    const { createWork } = await import(tpl.sim === 'termop' ? './sim/termopreobrazovatel.js' : './sim/paneli.js');   // термопреобразователь — своя панель
     work = createWork({ dev, tpl, el: $('#workGen'), esc });
     st = work.st;
     $('#srcAll').innerHTML = srcAllHtml;
@@ -370,6 +371,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     if (tpl.sim === 'uz' && r.beams && r.beams.length) { const b = r.beams[Math.floor(r.beams.length / 2)]; return `tAB ${fmt(b.tAB * 1e6, 2)} мкс · tBA ${fmt(b.tBA * 1e6, 2)} мкс · Δt ${fmt(b.dt * 1e9, 0)} нс → ${fmt(r.Q, 1)} м³/ч`; }
     if (tpl.sim === 'vihr') return `f = ${fmt(r.fSeen, 1)} Гц → Q ${fmt(r.Q, 2)} м³/ч → ${fmt(r.I, 2)} мА`;
     if (tpl.sim === 'termo') return `нагрев ${fmt(r.Pseen, 2)} Вт → ${fmt(r.Qm, 1)} кг/ч → ${fmt(r.I, 2)} мА`;
+    if (tpl.sim === 'termop') return r.pv === null ? `авария → ${fmt(r.I, 2)} мА` : `${fmt(r.Tw, 1)} °C → ${r.vid === 0 ? fmt(r.Rm, 2) + ' Ом' : fmt(r.E, 3) + ' мВ'} → ${fmt(r.pv, 1)} °C → ${fmt(r.I, 2)} мА`;
     if (tpl.sim === 'gaz') return `у сенсора ${fmt(r.cin, 1)} ${dev.signal.range.unit} → ${fmt(r.I, 2)} мА`;
     return ro.main + (ro.sub ? ' · ' + ro.sub : '');
   }

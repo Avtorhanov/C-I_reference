@@ -13,7 +13,8 @@
  * Чего в тексте нет, остаётся значением шаблона с пометкой «не проверено» — ничего не досочиняется.
  * Шаблоны: датчик разности давлений и расходомер переменного перепада (pdt-koplanarnyj), датчик давления
  * (datchik-davleniya), ультразвуковой (rashodomer-uz), вихревой (rashodomer-vihr) и тепловой (rashodomer-termo)
- * расходомеры, стационарный газоанализатор (gazoanalizator). Новый шаблон = запись в TEMPLATES + EXTRACT.
+ * расходомеры, стационарный газоанализатор (gazoanalizator), термопреобразователь ТС/ТП в гильзе (termopreobrazovatel).
+ * Новый шаблон = запись в TEMPLATES + EXTRACT.
  * VERSION растёт при изменении разбора: модель старой версии справочник пересобирает по документу при открытии.
  * Готовые модели: встроенные (BUILTIN, js/model3d/pribory/*.json) и созданные по документам — localStorage
  * «toir-3d-modeli». 3d.html?model=<id> открывает созданную.
@@ -48,6 +49,11 @@
     id: 'gazoanalizator', kind: 'Газоанализатор стационарный', short: 'газ',
     sure: new RegExp(`газоанализатор|газосигнализатор|газоизмерительн|детектор${W}*\\s+газа|gas\\s+detector|%\\s?нкпр|%\\s?нпв|(?<![a-z])lel(?![a-z])|поверочн${W}+\\s+газов${W}+\\s+смес|(?<![а-яё])пгс(?![а-яё])`, 'gi'),
     hint: new RegExp(`пеллистор|термокаталит|инфракрасн${W}*\\s+сенсор|электрохимическ${W}*\\s+(?:сенсор|ячейк)|фотоионизац|огнепреградител|smart-сенсор`, 'gi')
+  }, {
+    // термопреобразователь в гильзе: ТС, ТП, преобразователь температуры (Rosemount 644). «Тепловой расходомер», «t-mass» — не здесь
+    id: 'termopreobrazovatel', kind: 'Термопреобразователь (ТС, ТП) в защитной гильзе', short: 'температура',
+    sure: new RegExp(`термопреобразовател|термосопротивлен|термометр${W}*\\s+сопротивлени|термопар|термоэлектрическ${W}*\\s+преобразовател|(?<![а-яё])тс[пм](?![а-яё])|(?<![а-яё])тх[ак](?![а-яё])|(?<![a-z])pt\\s?100|защитн${W}*\\s+гильз|rosemount\\s*(?:644|248|3144)|\\b644[hr]\\b|temperature\\s+(?:transmitter|sensor)|thermocouple|(?<![a-z])rtd(?![a-z])|датчик${W}*\\s+температур|преобразовател${W}*\\s+температур`, 'gi'),
+    hint: new RegExp(`холодн${W}*\\s+спа|компенсац${W}*\\s+холодн|(?<![а-яё])нсх(?![а-яё])|класс${W}*\\s+допуска|длин${W}*\\s+погружени|монтажн${W}*\\s+длин|клеммн${W}*\\s+головк|соединительн${W}*\\s+головк|(?:2|3|4)\\s*-?\\s*проводн`, 'gi')
   }];
   // приборы, для которых шаблона формы пока нет: узнаём, чтобы не подсунуть чужую модель
   const OTHER = [
@@ -348,7 +354,8 @@
       const dl = linesN(doc, pages); if (dl) c.dl = dl;
       r = findPage(pages, /длина\s+вставной\s+трубки[\s\S]{0,160}?\n\s*(\d{3})\s+\d+/i); if (r) c.Lp = { v: num(r.m[1]), src: `${pageTag(doc, r.i)}: «Длина вставной трубки … ${r.m[1]} мм» (наименьшая из таблицы)` };
       return c;
-    }
+    },
+    'termopreobrazovatel'(doc, pages) { return consTermop(doc, pages); }
   };
 
   /* ---------- ультразвуковой расходомер ---------- */
@@ -454,7 +461,50 @@
     r = findPage(pages, /ламп[a-zа-яё]*\s+ФИД|чистк[a-zа-яё]*\s+ламп/i); if (r) f.faults.lamp = src(doc, r);
     return f;
   }
-  const EXTRACT = { 'pdt-koplanarnyj': (d, p, t) => extract(d, p, t), 'datchik-davleniya': (d, p, t) => extract(d, p, t), 'rashodomer-uz': extractUz, 'rashodomer-vihr': extractVihr, 'rashodomer-termo': extractTermo, 'gazoanalizator': extractGaz };
+  /* ---------- термопреобразователь (ТС, ТП) в гильзе ---------- */
+  // конструкция: вид элемента (что чаще: ТС или ТП), НСХ, схема подключения, тип термопары, присоединение гильзы, преобразователь в головке
+  function consTermop(doc, pages) {
+    const c = {}, all = low(pages.join('\n'));
+    const RE_TS = /термопреобразовател[а-яё]*\s+сопротивлени|термосопротивлен|термометр[а-яё]*\s+сопротивлени|(?<![a-z])pt\s?100|(?<![а-яё])тс[пм](?![а-яё])|(?<![a-z])rtd(?![a-z])|(?<![\dа-яё])100[пм](?![а-яё])/gi;
+    const RE_TP = /термопар|термоэлектрическ|(?<![а-яё])тх[ак](?![а-яё])|(?<![а-яё])тнн(?![а-яё])|(?<![а-яё])тжк(?![а-яё])|thermocouple|холодн[а-яё]*\s+спа/gi;
+    const nts = count(all, RE_TS), ntp = count(all, RE_TP);
+    if (nts || ntp) { const v = ntp > nts ? 1 : 0, r = findPage(pages, v ? RE_TP : RE_TS); if (r) c.vid = { v, src: `${src(doc, r)}; в документе ТС — ${nts}, ТП — ${ntp} упоминаний` }; }
+    let r = findPage(pages, /(?<![a-z])pt\s?1000(?!\d)/i); if (r && count(all, /pt\s?1000(?!\d)/gi) * 2 >= count(all, /pt\s?100(?!\d)/gi)) c.ts = cv(doc, r, 1);
+    else if ((r = findPage(pages, /(?<![a-z])pt\s?100(?!\d)|(?<![\d])100п(?![а-яё])|(?<![а-яё])тсп(?![а-яё])/i))) c.ts = cv(doc, r, 0);
+    else if ((r = findPage(pages, /(?<![а-яё])тсм(?![а-яё])|(?<![\d])100м(?![а-яё])|cu\s?100|медн[а-яё]*\s+(?:тс|термопреобразовател)/i))) c.ts = cv(doc, r, 2);
+    // схема: из упомянутых 2-, 3-, 4-проводной берётся наибольшая (так меньше ошибка от линии) — с пометкой
+    const nws = [4, 3, 2].filter(n => new RegExp(`${n}\\s*-?\\s*(?:х\\s*)?проводн|${['', '', 'двух', 'трех', 'четырех'][n]}проводн`, 'i').test(all));
+    if (nws.length) { const n = nws[0]; r = findPage(pages, new RegExp(`${n}\\s*-?\\s*(?:х\\s*)?проводн|${['', '', 'двух', 'тр[её]х', 'четыр[её]х'][n]}проводн`, 'i')); if (r) c.nw = { v: n, src: src(doc, r) + (nws.length > 1 ? `; в документе есть ${nws.slice().reverse().join('-, ')}-проводная — выбрана ${n}-проводная, проверьте` : '') }; }
+    const tcs = [[0, /тип[а-яё]*\s*K(?![a-zа-яё])|(?<![а-яё])тха(?![а-яё])|хромель[\s–-]*алюмел|type\s+k(?![a-z])/gi], [1, /тип[а-яё]*\s*N(?![a-zа-яё])|(?<![а-яё])тнн(?![а-яё])|нихросил|type\s+n(?![a-z])/gi], [2, /тип[а-яё]*\s*J(?![a-zа-яё])|(?<![а-яё])тжк(?![а-яё])|железо[\s–-]*константан|type\s+j(?![a-z])/gi]]
+      .map(([v, re]) => ({ v, re, n: count(pages.join('\n'), re) })).filter(x => x.n).sort((a, b) => b.n - a.n);
+    // тип термопары — только у ТП; перечень «типов J, K, N, T» (как у преобразователя на много входов) — помечается
+    const lst = pages.join('\n').match(/тип[а-яё]*\s+([KNJTERSBL](?:\s*,\s*[KNJTERSBL]){1,8})(?![a-zа-яё])/);
+    if (c.vid && c.vid.v === 1 && tcs.length && (r = findPage(pages, tcs[0].re))) c.tc = { v: tcs[0].v, src: src(doc, r) + (lst ? `; в документе перечислены типы ${lst[1]} — проверьте` : '') };
+    else if (c.vid && c.vid.v === 1 && lst) { const v = ['K', 'N', 'J'].findIndex(x => lst[1].includes(x)); r = findPage(pages, /тип[а-яё]*\s+[KNJTERSBL](?:\s*,\s*[KNJTERSBL])/); if (v >= 0 && r) c.tc = { v, src: `${src(doc, r)}; в документе перечислены типы ${lst[1]} — выбран ${'KNJ'[v]}, проверьте` }; }
+    const gvs = [[0, /резьбов[а-яё]*\s+(?:защитн[а-яё]*\s+)?гильз|гильз[а-яё]*\s+резьбов|гильз[а-яё]*\s+с\s+резьб/gi], [1, /приварн[а-яё]*\s+(?:защитн[а-яё]*\s+)?гильз|гильз[а-яё]*\s+(?:приварн|под\s+приварк)|вварн[а-яё]*\s+гильз/gi], [2, /фланцев[а-яё]*\s+(?:защитн[а-яё]*\s+)?гильз|гильз[а-яё]*\s+(?:с|под)\s+фланц/gi]]
+      .map(([v, re]) => ({ v, re, n: count(pages.join('\n'), re) })).filter(x => x.n).sort((a, b) => b.n - a.n);
+    if (gvs.length && (r = findPage(pages, gvs[0].re))) c.gv = cv(doc, r, gvs[0].v);
+    r = findPage(pages, /преобразовател[а-яё]*\s+(?:монтируется\s+|устанавлива[а-яё]+\s+)?в\s+(?:соединительн[а-яё]*\s+)?головк|в\s+головку\s+(?:датчика|din|форм)|(?<![a-z\d])644\s?h(?![a-z])|нормирующ[а-яё]*\s+преобразовател/i); if (r) c.ip = cv(doc, r, 1);
+    return c;
+  }
+  function extractTermop(doc, pages) {
+    const f = { faults: {} };
+    let r = findPage(pages, /термопреобразовател[а-яё]*\s+сопротивлени|термометр[а-яё]*\s+сопротивлени|термо-?\s?эдс|термоэлектрическ|сопротивлени[а-яё]*\s+(?:ТС|чувствительн|первичн)/i); if (r) f.principle = { src: 'Принцип в документе: ' + src(doc, r) };
+    // шкала: «4 мА = 0 °C, 20 мА = 100 °C»
+    r = findPage(pages, /4\s*мА\s*[=–-]\s*(-?\d+(?:[.,]\d+)?)\s*°?\s*[CС][^\n]{0,40}?20\s*мА\s*[=–-]\s*(-?\d+(?:[.,]\d+)?)\s*°?\s*[CС]/i);
+    if (r && num(r.m[2]) > num(r.m[1])) { f.lrv = { v: num(r.m[1]), src: src(doc, r) }; f.urv = { v: num(r.m[2]), src: src(doc, r) }; }
+    // ток аварии и насыщения — в строке с ключевым словом
+    const hiA = findLine(pages, /авари|отказ|alarm|failure/i, /(2[1-3](?:[.,]\d{1,2})?)\s*мА/i, /насыщ|saturat/i), loA = findLine(pages, /авари|отказ|alarm|failure/i, /(3[.,][5-7]\d?)\s*мА/i, /насыщ|saturat/i);
+    if (hiA || loA) f.alarm = { hi: hiA ? num(hiA.m[1]) : 21, lo: loA ? num(loA.m[1]) : 3.6, src: [...new Set([hiA && `${pageTag(doc, hiA.i)}: «${hiA.line}»`, loA && `${pageTag(doc, loA.i)}: «${loA.line}»`].filter(Boolean))].join('; ') + (hiA && loA ? '' : '; второй уровень — NAMUR NE 43, не проверено') };
+    const hiS = findLine(pages, /насыщ|saturat/i, /(20[.,]5\d?)/i), loS = findLine(pages, /насыщ|saturat/i, /(3[.,][89]\d?)/i);
+    if (hiS || loS) f.sat = { hi: hiS ? num(hiS.m[1]) : 20.5, lo: loS ? num(loS.m[1]) : 3.8, src: [...new Set([hiS && `${pageTag(doc, hiS.i)}: «${hiS.line}»`, loS && `${pageTag(doc, loS.i)}: «${loS.line}»`].filter(Boolean))].join('; ') + (hiS && loS ? '' : '; второй уровень — NAMUR NE 43, не проверено') };
+    const tv = dampTau(doc, pages); if (tv) f.damp = tv;
+    r = findPage(pages, /обрыв[^\n]{0,60}(?:ПП|первичн|датчик|термопреобразовател|термопар|чувствительн|sensor|цеп)|(?:open|broken)\s+sensor/i); if (r) f.faults.open = src(doc, r);
+    r = findPage(pages, /коротк[а-яё]*\s+замыкани|(?<![а-яё])кз(?![а-яё])|short(?:ed)?\s+sensor/i); if (r) f.faults.short = src(doc, r);
+    r = findPage(pages, /сопротивлени[а-яё]*\s+(?:линии|проводов|соединительн)|(?:2|двух)\s*-?\s*проводн/i); if (r) f.faults.line = src(doc, r);
+    return f;
+  }
+  const EXTRACT = { 'pdt-koplanarnyj': (d, p, t) => extract(d, p, t), 'datchik-davleniya': (d, p, t) => extract(d, p, t), 'rashodomer-uz': extractUz, 'rashodomer-vihr': extractVihr, 'rashodomer-termo': extractTermo, 'gazoanalizator': extractGaz, 'termopreobrazovatel': extractTermop };
 
   // числа из текста документа со страницами — датчики давления и разности давлений
   const NOTURL = /атмосферн|перегрузк|статическ|разрушающ|минус\s+\d|в\s+линии|line\s+pressure|%\s*(?:(?:от|of)\s+)?(?:впи|url)|\burl\s*\/|accuracy|static pressure|погрешн|влияни/i;   // это не верхний предел измерений («±0,05 % ВПИ / 1000 фунтов… для давления в линии»)
@@ -571,7 +621,9 @@
     nb: v => `${v} луч.`, layout: v => v ? 'лучи в вертикальной плоскости' : 'пути друг над другом', ver: v => v ? 'раздельное исполнение' : 'компактное исполнение', conv: () => 'круглый корпус с двумя крышками',
     dl: v => `дисплей ${v} стр.`, keys: v => `клавиш ${v}`, mag: () => 'магнитные датчики', ng: v => `кабельных вводов ${v}`, housing: v => ['круглый корпус', 'цилиндр, окно сверху', 'прямоугольный корпус'][v],
     lugs: () => 'проушины', stop: () => 'стопорный винт', capk: v => v ? 'крышка сенсора' : 'насадка', conn: v => ['штуцер с резьбой', 'NPT', 'фланец с мембраной'][v], hous: v => v ? 'корпус с разъёмом' : 'двухкамерный корпус',
-    ind: () => 'индикатор', ins: v => v ? 'встраиваемый датчик' : 'врезной датчик', Lp: v => `датчик ${v} мм`
+    ind: () => 'индикатор', ins: v => v ? 'встраиваемый датчик' : 'врезной датчик', Lp: v => `датчик ${v} мм`,
+    vid: v => v ? 'термопара (ТП)' : 'термосопротивление (ТС)', ts: v => ['Pt100', 'Pt1000', '100М'][v], nw: v => `${v}-проводная схема`, tc: v => `тип ${['K', 'N', 'J'][v]}`,
+    gv: v => ['гильза резьбовая', 'гильза приварная', 'гильза фланцевая'][v], ip: () => 'преобразователь в головке'
   };
   function summary(a) {
     if (!a || !a.found) return [];
@@ -600,6 +652,10 @@
       if (f.St) out.push(`St ${fmt(f.St.v, 2)}`);
     } else if (a.template === 'rashodomer-termo') {
       if (f.principle) out.push('принцип: термическая дисперсия');
+    } else if (a.template === 'termopreobrazovatel') {
+      if (f.lrv) out.push(`шкала ${fmt(f.lrv.v)}…${fmt(f.urv.v)} °C`);
+      if (f.alarm) out.push(`авария ${fmt(f.alarm.lo, 2)} / ${fmt(f.alarm.hi, 2)} мА`);
+      if (f.damp) out.push(`демпфирование ${fmt(f.damp.v)} с`);
     } else if (a.template === 'gazoanalizator') {
       if (f.sensors.length) out.push('сенсоры: ' + f.sensors.map(i => SENS[i]).join(', '));
       if (f.range) out.push(`диапазон 0–${fmt(f.range.hi)} ${f.range.unit}`);
@@ -668,6 +724,18 @@
         vmax: { v: 40, src: 'шкала 20 мА при 40 м/с — задаёте вы (в документе — по настройке прибора), не проверено' },
         vhigh: f.vhigh || null,
         tau: f.tau ? { def: f.tau.v, src: f.tau.src } : { def: 1, src: 'демпфирование 1 с — ' + NV }
+      }
+    });
+    if (a.template === 'termopreobrazovatel') return Object.assign(base, {
+      isa: 'TE / TT (предложение, в документе не указан)',
+      signal: {
+        principle: f.principle || { src: 'принцип по шаблону (ТС — сопротивление, ТП — термо-ЭДС) — в тексте не найден, не проверено' },
+        lrv: f.lrv || { v: 0, src: 'шкала 0…100 °C — ' + NV + '; задайте НПИ и ВПИ своего прибора' },
+        urv: f.urv || { v: 100, src: 'шкала 0…100 °C — ' + NV },
+        alarm: f.alarm ? Object.assign({ level: 'hi' }, f.alarm) : { hi: 21, lo: 3.6, level: 'hi', src: 'NAMUR NE 43: 21 / 3,6 мА — ' + NV },
+        sat: f.sat || { hi: 20.5, lo: 3.8, src: 'NAMUR NE 43: 20,5 / 3,8 мА — ' + NV },
+        damp: f.damp ? { v: f.damp.v, src: f.damp.src } : { v: 2, src: 'демпфирование 2 с — ' + NV },
+        tau: { v: 30, src: 'постоянная времени гильзы 30 с — типовое, не проверено (зависит от гильзы, среды и скорости потока)' }
       }
     });
     if (a.template === 'gazoanalizator') {

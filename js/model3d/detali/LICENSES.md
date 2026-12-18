@@ -34,6 +34,10 @@
 | korobka-klemmnaya | типовое, не из документа | не проверено; резьба отверстия — по обозначению | — |
 | kronshtejn-konvertora | типовое, не из документа | не проверено | — |
 | kabel-signalnyj | типовое | не проверено | — |
+| gilza-zashchitnaya | типовое, не из документа (сверлёная гильза: резьбовая в бобышке, приварная, фланцевая) | не проверено; резьбы — по обозначению (ISO 261, ISO 228-1, ASME B1.20.1); фланцы патрубка и гильзы — EN 1092-1 PN6 DN25 по таблице BOLTS (фланцы гильз по коду заказа — не проверено) | значения обозначений резьбы; **BOLTS** flanges.blt (Fabrizio Pollastri, **MIT**) — через js/model3d/detali.js |
+| udlinitel-nippel | типовое, не из документа | не проверено; резьбы — по обозначению | значения обозначений резьбы |
+| golovka-soedinitelnaya | типовое, не из документа (литая головка с крышкой; внутри клеммная колодка или шайба преобразователя, как Rosemount 644H — ЛТД 644, с. 6–7) | не проверено; резьбы — по обозначению | — |
+| chuvstvitelnyj-element | типовое, не из документа (кабельная вставка с минеральной изоляцией: ТС или ТП) | не проверено | — |
 
 ## Сторонний код
 - three.js r170 (MIT) — js/vendor/three; для деталей добавлены из examples/jsm: RoomEnvironment, RoundedBoxGeometry, BufferGeometryUtils, EffectComposer, RenderPass, ShaderPass, OutlinePass, OutputPass, Pass, MaskPass, CopyShader, OutputShader (см. js/vendor/three/SOURCES.txt).
