@@ -605,6 +605,7 @@
       "info": "Табличка: модель и код исполнения, диапазон, питание, маркировка взрывозащиты."
     }
   },
+  "scheme": {"view": "front", "hide": ["plate", "connector"], "labels": ["pipe", "line", "valve", "fitting", "iso", "oil", "cell", "board", "terminals"]},
   "principle": [
     {
       "t": "Отбор давления",

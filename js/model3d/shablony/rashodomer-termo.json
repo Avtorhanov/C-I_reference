@@ -571,6 +571,7 @@
    "info": "Заводская табличка: код заказа, серийный номер, диапазоны."
   }
  },
+ "scheme": {"view": "front", "hide": ["plate"], "labels": ["pipe", "boss", "probe", "tip", "board", "housing"]},
  "principle": [
   {
    "t": "Два термометра в потоке",

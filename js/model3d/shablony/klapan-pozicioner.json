@@ -657,6 +657,7 @@
    "info": "Литой проходной корпус: среда входит слева, проходит под перегородку, поднимается через седло и уходит вправо. Спереди вырезано окно. Корпус клапана в документах на позиционеры не описан — форма типовая."
   }
  },
+ "scheme": {"view": "front", "hide": ["plate", "cover_front"], "show": ["housing", "board", "ip", "relay", "gauges", "lcd", "glands", "lever", "bracket", "tubing"], "labels": ["body", "seat", "plug", "stem", "diaphragm", "springs", "housing", "ip", "relay", "lever", "tubing"]},
  "principle": [
   {
    "t": "Сигнал 4–20 мА — задание хода",

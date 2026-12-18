@@ -573,6 +573,7 @@
    "info": "Скоба для крепления прибора на стену, трубу или потолок."
   }
  },
+ "scheme": {"view": "front", "cut": 0, "hide": ["plate", "bracket", "stopscrew", "magzones", "cover"], "show": ["holder", "electronics", "lcd"], "labels": ["housing", "electronics", "lcd", "sensor", "irlamp", "detector", "ray", "bead", "bead_ref", "ecell", "filter", "cap"]},
  "principle": [
   {
    "t": "Газ к сенсору",

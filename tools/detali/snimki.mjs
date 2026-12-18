@@ -1,4 +1,4 @@
-// Снимки 3D-стенда: общий вид, разрез, разнесённый вид — для перепадчика Rosemount 3051CD и датчика давления.
+// Снимки 3D-стенда: общий вид, разрез, разнесённый вид, «Схема» (shema) — для перепадчика Rosemount 3051CD и датчика давления.
 // node tools/detali/snimki.mjs --out docs/3d-snimki --prefix stalo [--port 8765] [--only pdt]
 // Любой прибор по тексту документа (как создаёт справочник): --doc "uz::KROHNE UFM 3030::Ультразвуковой расходомер …[::rashodomer-uz]" (шаблон — если вид не узнан; можно несколько раз;
 // с --doc снимаются только они).
@@ -65,6 +65,10 @@ try {
     const triEx = await page.evaluate(() => window.toir3d.triangles);
     await shot('razneseno');
     await page.click('[data-v=explode]');
+    // «Схема»: плоский вид в разрезе с подписями; на выходе — снова объёмный вид
+    if (await page.locator('[data-v=scheme]').count()) {
+      await page.waitForTimeout(600); await page.click('[data-v=scheme]'); await shot('shema'); await page.click('[data-v=scheme]');
+    }
     // крупно — сам датчик без трубы (если просмотрщик умеет look); в разрезе
     const head = dev.key === 'pdt' ? ['housing', 'cover_front', 'cover_back', 'module', 'flange', 'manifold', 'gland', 'plate'] : ['housing', 'cover_front', 'cover_back', 'module', 'fitting', 'valve', 'glands', 'connector'];
     if (await page.evaluate(h => { if (!window.toir3d.look) return false; window.toir3d.look(h, false); return true; }, head)) {

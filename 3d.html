@@ -35,7 +35,14 @@ body.fs .prin-btn{bottom:calc(8px + var(--safe-b))!important}
 .vtools .sq svg{width:18px;height:18px}
 .vtools [data-v=full] .i-x{display:none}
 body.fs .vtools [data-v=full] .i-x{display:block}body.fs .vtools [data-v=full] .i-fs{display:none}
-@media (max-width:374px){.vtools{gap:4px;left:6px;right:6px}.vtools button{padding:0 7px;font-size:12px}}
+/* пять кнопок и две квадратные в ряд на телефоне 390 px: поуже поля и промежутки */
+@media (max-width:440px){.vtools{gap:3px}.vtools button{padding:0 5px;font-size:12px}.vtools .sq{width:36px}}
+@media (max-width:374px){.vtools{gap:2px;left:6px;right:6px}.vtools button{padding:0 3px;font-size:11.5px}.vtools .sq{width:34px}}
+/* «Схема»: светлый фон «бумага», подписи — как на чертеже (выноски рисует js/model3d/viewer.js) */
+.stage.scheme3d{background:#f3f1ea}
+:root[data-theme=light] .stage.scheme3d{background:#fbfaf5}
+.stage.scheme3d .lbl3d{min-height:22px;padding:2px 6px;font-size:11px;line-height:1.2;white-space:normal;text-align:left;max-width:48%;background:rgba(255,255,255,.94);border-color:#9fb0c2;color:#17263a;box-shadow:0 1px 3px rgba(20,40,70,.12);-webkit-backdrop-filter:none;backdrop-filter:none}
+.stage.scheme3d .lbl3d.on{border-color:var(--acc);color:#0b5f8f;box-shadow:0 0 0 2px rgba(57,198,255,.35)}
 .readout{position:absolute;left:8px;bottom:8px;z-index:2;padding:7px 11px;border-radius:var(--r);border:1px solid var(--line);background:var(--glass);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);pointer-events:none}
 .readout .ma{font:600 26px/1.05 var(--mono)}
 .readout .sub{color:var(--dim);font:500 12px var(--mono)}
@@ -140,7 +147,7 @@ body.fs .stage{touch-action:auto}
 #sceneError{position:absolute;inset:30% 6% auto;z-index:4;padding:16px;background:var(--deep);border:1px solid var(--line);border-radius:var(--r)}
 @media(max-width:370px){
   .readout{max-width:44%;padding:7px}.readout .ma{font-size:20px;white-space:nowrap}
-  .prin-btn{font-size:12px;padding:0 8px}.vtools button{padding:0 5px}
+  .prin-btn{font-size:12px;padding:0 8px}.vtools button{padding:0 3px}
   .tabs3 button{padding:0 4px;font-size:12px}.prin-cap{padding:6px}
 }
 @media(max-height:500px){
@@ -171,6 +178,7 @@ body.fs .stage{touch-action:auto}
     <button type="button" data-v="cut" aria-pressed="false">Разрез</button>
     <button type="button" data-v="xray" aria-pressed="false">Рентген</button>
     <button type="button" data-v="labels" aria-pressed="false">Подписи</button>
+    <button type="button" data-v="scheme" aria-pressed="false" aria-label="Схема: плоский вид в разрезе">Схема</button>
     <span class="sp"></span>
     <button type="button" class="sq" data-v="reset" aria-label="Вид по умолчанию"><svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4 4.5v4h4"/></svg></button>
     <button type="button" class="sq" data-v="full" aria-pressed="false" aria-label="На весь экран"><svg class="i-fs" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><svg class="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>

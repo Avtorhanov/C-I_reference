@@ -494,6 +494,7 @@
    "search": "импульсная линия сифонная трубка манометр"
   }
  },
+ "scheme": {"view": "front", "hide": ["glass", "rim"], "show": ["needle"], "labels": ["tube", "bellows", "sector", "needle", "socket", "valve", "pipe"]},
  "principle": [
   {
    "t": "Давление к элементу",

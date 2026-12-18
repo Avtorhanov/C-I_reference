@@ -854,6 +854,7 @@
       "search": "продувочный вентиль клапанный блок"
     }
   },
+  "scheme": {"view": "front", "hide": ["plate", "bolts", "studs", "drains", "valve_vent"], "labels": ["pipe", "orifice", "plate4", "annubar", "taps", "line_H", "line_L", "manifold", "valve_eq", "iso", "capillary", "cell", "board"]},
   "principle": [
     {
       "t": "Сужающее устройство: диафрагма",

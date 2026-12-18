@@ -189,7 +189,11 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   const setLive = t => { if (prin.on && t !== prin.live) { prin.live = t; q('.plv').textContent = t; } };
 
   /* ---------- вид ---------- */
-  const look = { explode: false, cut: false, xray: false, labels: false };
+  const look = { explode: false, cut: false, xray: false, labels: false, scheme: false };
+  // «Схема» (viewer.setScheme): плоская схема на тех же деталях и том же расчёте; подписи с выносками включаются сами,
+  // на выходе — как были до входа
+  let labelsBefore = false;
+  function setLabels(on) { look.labels = !!on; viewer.setLabels(look.labels); $('[data-v=labels]').setAttribute('aria-pressed', look.labels); }
   document.querySelector('.vtools').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     const v = b.dataset.v;
@@ -210,6 +214,13 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     }
     if (v === 'xray') viewer.setXray(look[v]);
     if (v === 'labels') viewer.setLabels(look[v]);
+    if (v === 'scheme') {
+      if (look.scheme) labelsBefore = look.labels;
+      viewer.setScheme(look.scheme);
+      setLabels(look.scheme ? true : labelsBefore);
+      // на выходе камера объёмного вида — как до входа (viewer сам перестроит кадр, если в схеме сменили шаг или разнесение)
+      if (prin.on) showStep(); else { if (!cap.hidden) capTop(); fitInset(); if (look.scheme) viewer.reframe(); }
+    }
   });
 
   /* ---------- на весь экран: модель занимает экран, панели прячутся; «Назад» телефона или ✕ — выход ---------- */

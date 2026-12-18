@@ -328,5 +328,22 @@ await import('./detali.mjs').then(m => m.run(ok, near, { M3, dev, tplOf, detIO }
   ok('трубка: начало (в держателе) не смещается', Math.hypot(k.tube(0, 1).p[0] - k.tube(0, 0).p[0], k.tube(0, 1).p[1] - k.tube(0, 0).p[1]) < 1e-9);
 }
 
+
+// «Схема» (viewer.setScheme): секция scheme шаблона — только про вид: view, cut, hide, show, labels
+{
+  const VIEWS = ['front', 'side', 'top'];
+  for (const id of ['pdt-koplanarnyj', 'datchik-davleniya', 'rashodomer-uz', 'rashodomer-vihr', 'rashodomer-termo', 'gazoanalizator', 'termopreobrazovatel', 'klapan-pozicioner', 'manometr']) {
+    const t = tplOf(id);
+    ok(`${id}: есть секция «Схема»`, !!t.scheme);
+    if (!t.scheme) continue;
+    const sc = t.scheme, ids = await picksOf(t), names = ['hide', 'show', 'labels'];
+    ok(`${id}: схема — вид из ${VIEWS.join(' / ')}`, sc.view === undefined || VIEWS.includes(sc.view), sc.view);
+    ok(`${id}: схема — сечение: число, выражение или false`, sc.cut === undefined || sc.cut === false || typeof sc.cut === 'number' || typeof sc.cut === 'string', sc.cut);
+    ok(`${id}: схема — только известные поля`, Object.keys(sc).every(k => ['view', 'cut', 'hide', 'show', 'labels'].includes(k)), Object.keys(sc));
+    const unknown = names.flatMap(n => (sc[n] || []).filter(x => !ids.has(x)).map(x => n + ':' + x));
+    ok(`${id}: схема — hide / show / labels ссылаются на детали шаблона`, names.every(n => sc[n] === undefined || Array.isArray(sc[n])) && !unknown.length, unknown);
+    ok(`${id}: схема — деталь не скрыта и не показана одновременно, подписи не у скрытых`, !(sc.hide || []).some(x => (sc.show || []).includes(x) || (sc.labels || []).includes(x)));
+  }
+}
 console.log(bad ? `\nОшибок: ${bad}` : '\nВсё сходится');
 process.exit(bad ? 1 : 0);

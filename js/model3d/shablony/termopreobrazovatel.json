@@ -548,6 +548,7 @@
    "info": "Маркировка: тип, НСХ (Pt100, тип K…), класс допуска, диапазон, взрывозащита — по документу."
   }
  },
+ "scheme": {"view": "front", "hide": ["plate"], "labels": ["pipe", "gilza", "vstavka", "ce", "wires", "klemmnik", "xmtr", "golovka"]},
  "principle": [
   {
    "t": "Гильза в потоке",
