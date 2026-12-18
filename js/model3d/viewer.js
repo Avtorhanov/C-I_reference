@@ -89,7 +89,8 @@ export function boff(k, n, zc) {
 
 export function createViewer({ canvas, labels }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  // Ограничение размера буфера сохраняет чёткость на телефоне без 4K-буфера на планшете.
+  const pixelRatio = (w, h) => Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2400000 / Math.max(1, w * h)));
   renderer.localClippingEnabled = true;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(35, 1, 1, 10000);
@@ -104,7 +105,7 @@ export function createViewer({ canvas, labels }) {
   let parts = [];        // { id, pick, group, home, ex, sim, shell, meshes, center, win }
   let byPick = new Map(); // pick → { name, info, search, label, items: [] }
   let explodeT = 0, explodeTo = 0, cut = false, xray = false, showLabels = false;
-  let selected = null, faultParts = new Set(), faultRecs = new Set(), focusSet = new Set();
+  let isolated = null, selected = null, faultParts = new Set(), faultRecs = new Set(), focusSet = new Set();
   let lcdCanvas = null, lcdTex = null, lcdText = '', lcdMax = 4;
   let flow = null, flowSpeed = 0, defl = 0, eqOpen = false, plugs = { H: false, L: false };
   let beams = [], gas = null, rays = [], vort = null;
@@ -121,7 +122,8 @@ export function createViewer({ canvas, labels }) {
     const sr = st.getBoundingClientRect(), vt = st.querySelector('.vtools'), ro = st.querySelector('.readout');
     insetTop = vt && vt.offsetHeight ? Math.max(0, Math.round(vt.getBoundingClientRect().bottom - sr.top + 4)) : 0;
     insetBot = ro && ro.offsetHeight && !ro.hidden ? Math.max(0, Math.round(sr.bottom - ro.getBoundingClientRect().top + 4)) : 0;
-    if (insetTop + insetBot > sr.height * 0.45) { insetTop = Math.round(insetTop / 2); insetBot = Math.round(insetBot / 2); }
+    const bar = st.querySelector('#slice');
+    if (bar?.offsetHeight) insetTop = Math.max(insetTop, bar.offsetTop + bar.offsetHeight + 4);
   }
   const api = { onPick: null };
   const V0 = new THREE.Vector3();
@@ -347,14 +349,17 @@ export function createViewer({ canvas, labels }) {
       for (let k = 0; k < reps; k++) { setK(k); buildPart(p, sc, named, reps > 1 ? '_' + k : ''); }
       setK(0);
     }
+    if (!byPick.has(isolated)) isolated = null;
+    if (!byPick.has(selected)) selected = null;
     autoExplode(tpl, sc);
+    updateSlice();
     makeLabels();
     lastSc = sc; prin = prinRaw ? evalPrin(prinRaw) : null; makePins();
     applyLook(); drawLcd(lcdText || '');
     // сборка заметно поменялась (другое исполнение, отдельный конвертор) — камера отъезжает, чтобы всё влезло
     const rad = boxFor(explodeTo).getBoundingSphere(new THREE.Sphere()).radius;
     if (!home) { resize(); frame(0); }
-    else if (lastRad && Math.abs(rad - lastRad) / lastRad > 0.06) frame(explodeTo, true, false);
+    else if (isolated || lastRad && Math.abs(rad - lastRad) / lastRad > 0.06) frame(explodeTo, true, false);
     lastRad = rad;
   }
   let lastRad = 0;
@@ -422,11 +427,17 @@ export function createViewer({ canvas, labels }) {
     }
   }
   function clear() {
-    for (const r of parts) r.group.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map && o.material.map !== lcdTex) o.material.map.dispose(); o.material.dispose(); } });
-    if (gas) { gas.m.geometry.dispose(); gas.m.material.dispose(); }
-    for (const bm of beams) if (bm && bm.dot) { bm.dot.geometry.dispose(); bm.dot.material.dispose(); (bm.trail || []).forEach(m => m.material.dispose()); }
-    for (const ry of rays) if (ry.dot) { ry.dot.geometry.dispose(); ry.dot.material.dispose(); }
-    if (recirc) { recirc.m.geometry.dispose(); recirc.m.material.dispose(); }
+    // В root есть и общие эффекты вне групп деталей. У InstancedMesh свои буферы.
+    const resources = new Set();
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      if (o.isInstancedMesh) resources.add(o);
+      resources.add(o.geometry);
+      resources.add(o.material);
+      if (o.material.map && o.material.map !== lcdTex) resources.add(o.material.map);
+    });
+    resources.forEach(r => r.dispose());
+    faultRecs.clear();
     root.clear(); parts = []; byPick = new Map(); flow = null; beams = []; rays = []; gas = null; vort = null;
     recirc = null; txs = { txA: [], txB: [] }; heatRec = null; probeRec = null;
     if (labels) labels.innerHTML = '';
@@ -555,8 +566,8 @@ export function createViewer({ canvas, labels }) {
     keepT = now; keep = { top: 0, boxes: [] };
     const st = canvas.parentElement; if (!st) return keep;
     const sr = st.getBoundingClientRect();
-    for (const sel of ['.vtools', '.prin-cap']) { const e = st.querySelector(sel); if (e && !e.hidden && e.offsetHeight) keep.top = Math.max(keep.top, e.getBoundingClientRect().bottom - sr.top + 2); }
-    for (const sel of ['.readout', '.chart3d', '.prin-btn']) { const e = st.querySelector(sel); if (e && !e.hidden && e.offsetHeight) { const r = e.getBoundingClientRect(); keep.boxes.push({ l: r.left - sr.left, r: r.right - sr.left, t: r.top - sr.top - 2 }); } }
+    for (const sel of ['.vtools', '.prin-cap', '#slice']) { const e = st.querySelector(sel); if (e && !e.hidden && e.offsetHeight) keep.top = Math.max(keep.top, e.getBoundingClientRect().bottom - sr.top + 2); }
+    for (const sel of ['.readout', '.chart3d', '.prin-btn', '#liveControl']) { const e = st.querySelector(sel); if (e && !e.hidden && e.offsetHeight) { const r = e.getBoundingClientRect(); keep.boxes.push({ l: r.left - sr.left, r: r.right - sr.left, t: r.top - sr.top - 2 }); } }
     return keep;
   }
   // сдвинуть прямоугольник подписи в свободную полосу по вертикали; не влезает — null
@@ -576,15 +587,17 @@ export function createViewer({ canvas, labels }) {
     if (!showLabels) return;
     const order = [...byPick.values()].filter(p => p.el).sort((a, b) => (b.id === selected) - (a.id === selected));
     for (const p of order) {
+      if (isolated) { p.el.hidden = true; continue; }
       const r = p.items[0];
       tmp.copy(r.center).add(r.group.position);
-      if ((cut || r.cutaway) && tmp.z > 40 && r.shell) { p.el.hidden = true; continue; }
+      if ((cut || prin?.cut || r.cutaway) && tmp.z > cutPlane.constant + 40 && r.shell) { p.el.hidden = true; continue; }
       if (prin && roleOf(p.id) !== 'focus' && selected !== p.id) { p.el.hidden = true; continue; }
       tmp.project(camera);
       const off = tmp.z > 1 || Math.abs(tmp.x) > 1.05 || Math.abs(tmp.y) > 1.05;
       p.el.classList.toggle('on', selected === p.id);
       if (off) { p.el.hidden = true; continue; }
-      const x = (tmp.x + 1) / 2 * w, lw = p.el.offsetWidth || 90, lh = 26;
+      const lw = p.el.offsetWidth || 90, lh = p.el.offsetHeight || 26;
+      const x = THREE.MathUtils.clamp((tmp.x + 1) / 2 * w, lw / 2 + 4, w - lw / 2 - 4);
       let y = (1 - tmp.y) / 2 * h;
       const rect = { l: x - lw / 2, r: x + lw / 2, t: y - lh / 2, b: y + lh / 2, sel: selected === p.id };
       const dy = clampRect(rect, h); if (dy === null) { p.el.hidden = true; continue; }
@@ -634,7 +647,8 @@ export function createViewer({ canvas, labels }) {
       tmp.copy(m.v).project(camera);
       if (tmp.z > 1 || Math.abs(tmp.x) > 1.02 || Math.abs(tmp.y) > 1.02) { m.el.hidden = true; continue; }
       // a: «l» — метка начинается у точки (вправо), «r» — кончается у точки, иначе по центру
-      const x = (tmp.x + 1) / 2 * w, lw = m.el.offsetWidth || 70, lh = 22, sx = m.a === 'l' ? 0 : m.a === 'r' ? -lw : -lw / 2;
+      const x = (tmp.x + 1) / 2 * w, lw = m.el.offsetWidth || 70, lh = 22;
+      const sx = THREE.MathUtils.clamp(m.a === 'l' ? 0 : m.a === 'r' ? -lw : -lw / 2, 4 - x, w - lw - 4 - x);
       let y = (1 - tmp.y) / 2 * h;
       const rect = { l: x + sx, r: x + sx + lw, t: y - lh / 2, b: y + lh / 2 };
       const dy = clampRect(rect, h); if (dy === null) { m.el.hidden = true; continue; }
@@ -656,7 +670,7 @@ export function createViewer({ canvas, labels }) {
     }
     chartEl.hidden = false;
     const dpr = Math.min(2, window.devicePixelRatio || 1), W = 176, H = 104;
-    if (chartEl.width !== W * dpr) { chartEl.width = W * dpr; chartEl.height = H * dpr; }
+    if (chartEl.width !== Math.floor(W * dpr)) { chartEl.width = W * dpr; chartEl.height = H * dpr; }
     const g = chartEl.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     const ink = getComputedStyle(chartEl).color || '#cfe0f5';
     const x0 = 10, x1 = W - 8, yTop = 30, yBot = H - 16, xs = xD => x0 + (xD + 2) / 9 * (x1 - x0);
@@ -690,10 +704,19 @@ export function createViewer({ canvas, labels }) {
   /* ---------- вид ---------- */
   // в режиме «принцип» деталь в фокусе — как есть, деталь-обстановка (ctx) — полупрозрачная, остальное — едва видно
   const roleOf = pick => !prin ? 'all' : prin.focus.has(pick) ? 'focus' : prin.ctx.has(pick) ? 'ctx' : 'ghost';
+  let slice = 0;
+  function updateSlice() {
+    // Ноль — ось прибора. Смещение относительно размеров текущей сборки.
+    if (!cut || !slice || prin) { cutPlane.constant = 0.5; return; }
+    const box = boxFor(explodeTo);
+    cutPlane.constant = Math.abs(slice) * (slice < 0 ? box.min.z : box.max.z);
+  }
   function applyLook() {
     const cutNow = cut || !!(prin && prin.cut);
     for (const r of parts) {
       const role = roleOf(r.pick);
+      r.group.visible = (!isolated || isolated === r.pick) &&
+        (r.sim !== 'plugH' || plugs.H) && (r.sim !== 'plugL' || plugs.L);
       const win = !cutNow && !r.cutaway && r.win > 0 ? windowPlanes(r.win, r.winTop) : null;
       r.group.traverse(o => {
         if (!o.isMesh) return;
@@ -702,7 +725,7 @@ export function createViewer({ canvas, labels }) {
         m.clipIntersection = !!win;
         m.side = cutNow || r.cutaway || win || o.userData.double || o.geometry.type === 'RingGeometry' || o.geometry.type === 'LatheGeometry' ? THREE.DoubleSide : THREE.FrontSide;
         if (o.userData.noPick) { if (prin) m.clippingPlanes = null; m.needsUpdate = true; return; }   // частицы не гасятся; в «принципе» видны целиком
-        const ghost = (xray && r.shell) || role === 'ghost' || (role === 'ctx' && r.shell);
+        const ghost = (xray && !isolated && r.shell) || role === 'ghost' || (role === 'ctx' && r.shell);
         const op = role === 'ghost' ? 0.06 : role === 'ctx' ? 0.2 : 0.14;
         m.transparent = ghost || b.transparent; m.opacity = ghost ? Math.min(op, b.opacity) : b.opacity; m.depthWrite = !ghost && !b.transparent;
         o.userData.ghost = role === 'ghost';
@@ -715,7 +738,7 @@ export function createViewer({ canvas, labels }) {
     for (const r of parts) for (const o of r.meshes) {
       const m = o.material, b = m.userData.base;
       if (faultParts.has(r.pick) || faultRecs.has(r)) { m.emissive.setHex(PAL.fault); m.emissiveIntensity = 0.35 + 0.45 * pulse; }
-      else if (selected === r.pick) { m.emissive.setHex(PAL.select); m.emissiveIntensity = 0.3 + 0.35 * pulse; }
+      else if (!isolated && selected === r.pick) { m.emissive.setHex(PAL.select); m.emissiveIntensity = 0.3 + 0.35 * pulse; }
       else if (focusSet.has(r.pick)) { m.emissive.setHex(PAL.focus); m.emissiveIntensity = 0.5; }
       else if (prin && prin.hl.has(r.pick)) { m.emissive.setHex(PAL.focus); m.emissiveIntensity = 0.22 + 0.22 * pulse; }   // главная деталь шага
       else { m.emissive.copy(b.emissive); m.emissiveIntensity = b.emissiveIntensity; }
@@ -745,17 +768,20 @@ export function createViewer({ canvas, labels }) {
   function frame(t = explodeTo, anim = false, keepDir = false) {
     // рамка шага: своя (fit — участок трубы у диафрагмы) или по деталям в фокусе
     const pbox = prin ? (prin.fit ? prin.fit.clone() : boxOfPicks(prin.focus, t)) : null, usePrin = pbox && !pbox.isEmpty();
-    const box = usePrin ? pbox : boxFor(t), s = box.getBoundingSphere(new THREE.Sphere());
+    const box = usePrin ? pbox : isolated ? boxOfPicks(new Set([isolated]), t) : boxFor(t), s = box.getBoundingSphere(new THREE.Sphere());
     // сверху ряд кнопок вида (или подпись шага), снизу ток: кадр строится по видимой части между ними
     if (!insetManual) autoInset();
     const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1, hv = Math.max(80, h - insetTop - insetBot), H2 = h + Math.abs(insetTop - insetBot);
     const tf = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), vf = 2 * Math.atan(tf * hv / H2), hf = 2 * Math.atan(tf * w / H2);
-    const dir = usePrin && prin.dir && !keepDir ? prin.dir.clone() : keepDir ? camera.position.clone().sub(controls.target).normalize() : new THREE.Vector3(0.75, 0.32, 1).normalize();
-    let dist = s.radius / Math.sin(Math.min(vf, hf) / 2) * 0.86;
+    const dir = usePrin && prin.dir && !keepDir ? prin.dir.clone()
+      : keepDir ? camera.position.clone().sub(controls.target).normalize()
+      : isolated === 'board' ? new THREE.Vector3(0.22, 0.14, 1).normalize()
+      : isolated === 'terminals' ? new THREE.Vector3(-0.3, 0.2, -1).normalize()
+      : new THREE.Vector3(0.75, 0.32, 1).normalize();
+    let dist = 0;
     {   // вписать углы рамки, а не шар: длинная труба занимает всю ширину, высокий прибор не уходит под кнопки
       const f = dir.clone().negate(), up = Math.abs(f.y) > 0.98 ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0);
       const rt = new THREE.Vector3().crossVectors(f, up).normalize(), u = new THREE.Vector3().crossVectors(rt, f), th = Math.tan(hf / 2), tv = Math.tan(vf / 2);
-      dist = 0;
       for (let i = 0; i < 8; i++) {
         const d = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(s.center);
         dist = Math.max(dist, Math.abs(d.dot(rt)) / th - d.dot(f), Math.abs(d.dot(u)) / tv - d.dot(f));
@@ -763,10 +789,12 @@ export function createViewer({ canvas, labels }) {
       dist = dist * (usePrin ? 1.08 / prin.zoom : 1.1);
     }
     const target = s.center.clone(), pos = target.clone().addScaledVector(dir, dist);
-    camera.near = dist / 50; camera.far = dist * 10; camera.updateProjectionMatrix();
+    controls.minDistance = Math.max(0.5, dist / 50);
+    controls.maxDistance = dist * 5;
+    camera.near = Math.max(0.01, dist / 2000); camera.far = dist * 12; camera.updateProjectionMatrix();
     if (anim) camAnim = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: target, k: 0 };
     else { camera.position.copy(pos); controls.target.copy(target); controls.update(); }
-    if (!keepDir && !usePrin) home = { pos, target };
+    if (!keepDir && !usePrin && !isolated) home = { pos, target };
   }
   function camStep(dt) {
     if (!camAnim) return;
@@ -813,8 +841,8 @@ export function createViewer({ canvas, labels }) {
         const want = eqOpen ? Math.PI / 2 : 0;
         r.spin.rotation[r.spinAxis] += (want - r.spin.rotation[r.spinAxis]) * Math.min(1, dt * 8);
       }
-      if (r.sim === 'plugH') r.group.visible = plugs.H;
-      if (r.sim === 'plugL') r.group.visible = plugs.L;
+      if (r.sim === 'plugH') r.group.visible = plugs.H && (!isolated || isolated === r.pick);
+      if (r.sim === 'plugL') r.group.visible = plugs.L && (!isolated || isolated === r.pick);
     }
     if (flow) {
       const m4 = new THREE.Matrix4(), c = new THREE.Color(), v = 30 + 170 * Math.abs(flowSpeed), sgn = flowSpeed < 0 ? -1 : 1;
@@ -948,15 +976,23 @@ export function createViewer({ canvas, labels }) {
   /* ---------- выбор детали касанием ---------- */
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   let down = null;
-  canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; });
+  canvas.addEventListener('pointerdown', e => {
+    down = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, id: e.pointerId } : null;
+  });
+  canvas.addEventListener('pointercancel', () => { down = null; });
+  canvas.addEventListener('pointermove', e => {
+    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) down = null;
+  });
   canvas.addEventListener('pointerup', e => {
-    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
+    const start = down; down = null;
+    if (!start || e.pointerId !== start.id || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) return;
     const rc = canvas.getBoundingClientRect();
     ndc.set((e.clientX - rc.left) / rc.width * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    const clipped = h => { const u = h.object.userData; if ((cut || u.cutaway) && h.point.z > cutPlane.constant) return true; return !cut && u.win > 0 && h.point.z > 0.5 && Math.abs(h.point.x) < u.win && (u.winTop === null || u.winTop === undefined || h.point.y < u.winTop); };
-    const hits = ray.intersectObjects(root.children, true).filter(h => h.object.isMesh && !h.object.userData.noPick && h.object.visible && !clipped(h) && !(xray && h.object.userData.shell) && !h.object.userData.ghost);
+    const clipped = h => { const u = h.object.userData; if ((cut || prin?.cut || u.cutaway) && h.point.z > cutPlane.constant) return true; return !cut && !prin?.cut && u.win > 0 && h.point.z > 0.5 && Math.abs(h.point.x) < u.win && (u.winTop === null || u.winTop === undefined || h.point.y < u.winTop); };
+    const hits = ray.intersectObjects(parts.filter(r => r.group.visible).map(r => r.group), true).filter(h => h.object.isMesh && !h.object.userData.noPick && h.object.visible && !clipped(h) && !(xray && !isolated && h.object.userData.shell) && !h.object.userData.ghost);
     const pick = hits.length ? hits[0].object.userData.pick : null;
+    if (isolated && !pick) api.isolate(null);
     select(pick); api.onPick && api.onPick(pick);
   });
   function select(id) { selected = id || null; }
@@ -967,7 +1003,11 @@ export function createViewer({ canvas, labels }) {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
     const ins = insetTop + ':' + insetBot;
-    if (canvas.width !== Math.round(w * renderer.getPixelRatio()) || canvas.height !== Math.round(h * renderer.getPixelRatio()) || camera.userData.inset !== ins) {
+    if (camera.userData.w !== w || camera.userData.h !== h || camera.userData.inset !== ins) {
+      if (camera.userData.w !== w || camera.userData.h !== h) {
+        renderer.setPixelRatio(pixelRatio(w, h));
+        camera.userData.w = w; camera.userData.h = h;
+      }
       // подпись сверху и ток снизу: рисуем часть «высокого» кадра — центр модели посередине видимой области между ними
       const d = insetTop - insetBot, H2 = h + Math.abs(d);
       renderer.setSize(w, h, false); camera.aspect = w / H2;
@@ -975,7 +1015,7 @@ export function createViewer({ canvas, labels }) {
       camera.userData.inset = ins; camera.updateProjectionMatrix();
     }
   }
-  let running = true;
+  let paused = false, raf = 0, lost = false;
   function step(dt, force) {
     const t = clock.elapsedTime;
     if (!onScreen && !force) return;   // модель ушла с экрана (прокрутили к вкладкам) — не рисуем
@@ -985,23 +1025,38 @@ export function createViewer({ canvas, labels }) {
     const e = explodeT * explodeT * (3 - 2 * explodeT);
     for (const r of parts) r.group.position.copy(r.home).addScaledVector(r.ex, e);
     camStep(dt); tint(t); simFrame(dt); controls.update();
+    // Облако, световые импульсы и следы находятся непосредственно в root.
+    if (isolated) for (const m of root.children) if (m.isMesh) m.visible = false;
     renderer.render(scene, camera);
     placeLabels();
     if ((chartT += dt) > 0.1 || force) { chartT = 0; drawChart(); }
   }
-  if ('IntersectionObserver' in window) new IntersectionObserver(es => { onScreen = es[es.length - 1].isIntersecting; }).observe(canvas);
+  if ('IntersectionObserver' in window) new IntersectionObserver(es => { onScreen = es[es.length - 1].isIntersecting; schedule(); }).observe(canvas);
   function loop() {
-    if (!running) return;
-    requestAnimationFrame(loop);
+    raf = requestAnimationFrame(loop);
     step(Math.min(0.05, clock.getDelta()));
   }
-  document.addEventListener('visibilitychange', () => { const was = running; running = !document.hidden; if (running && !was) { clock.getDelta(); loop(); } });
-  loop();
+  function schedule() {
+    cancelAnimationFrame(raf);
+    if (!document.hidden && !paused && !lost && onScreen) { clock.getDelta(); loop(); }
+  }
+  document.addEventListener('visibilitychange', schedule);
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; schedule(); });
+  canvas.addEventListener('webglcontextrestored', () => { lost = false; schedule(); });
+  schedule();
 
   Object.assign(api, {
     build,
-    setExplode(on) { explodeTo = on ? 1 : 0; frame(explodeTo, true, true); },
-    setCut(on) { cut = !!on; applyLook(); },
+    setExplode(on) { explodeTo = on ? 1 : 0; updateSlice(); frame(explodeTo, true, true); },
+    setCut(on) { cut = !!on; updateSlice(); applyLook(); },
+    setSlice(fraction) { slice = THREE.MathUtils.clamp(fraction, -0.95, 1); updateSlice(); },
+    isolate(id) {
+      isolated = byPick.has(id) ? id : null;
+      if (!isolated) for (const m of root.children) if (m.isMesh) m.visible = true;
+      applyLook(); updateSlice(); keep = null;
+      frame(explodeTo, true, false);
+    },
+    reframe() { keep = null; frame(explodeTo, true, !prin && !isolated); },
     setXray(on) { xray = !!on; applyLook(); },
     setLabels(on) { showLabels = !!on; },
     select, setSim,
@@ -1018,20 +1073,22 @@ export function createViewer({ canvas, labels }) {
     focus(ids) { focusSet = new Set(ids || []); },
     reset() { frame(explodeTo, true, false); },
     info(id) { return byPick.get(id) || null; },
-    picks() { return [...byPick.values()].map(p => ({ id: p.id, name: p.name, doc: p.doc })); },
+    picks() { return [...byPick.values()].filter(p => p.items.some(r => !['plugH','plugL'].includes(r.sim))).map(p => ({ id: p.id, name: p.name, doc: p.doc })); },
     // для проверки без анимации (Playwright): остановить цикл и шагать вручную; сколько деталей уходит в разнесённом виде
-    pause(on) { running = !on; if (!on) { clock.getDelta(); loop(); } },
+    pause(on) { paused = !!on; schedule(); },
     tick(dt = 1 / 30, n = 1) { for (let i = 0; i < n; i++) step(dt, true); },
     // принцип работы: шаг шаблона (tpl.principle[i]) или null — выйти; камера наезжает на детали шага
     // поля кадра сверху и снизу (подпись шага и ток); 0 — снова по кнопкам вида и току (autoInset)
     setInsetTop(px, bot) { insetManual = (px || 0) > 0 || (bot || 0) > 0; insetTop = Math.max(0, Math.round(px || 0)); insetBot = Math.max(0, Math.round(bot || 0)); if (!insetManual) autoInset(); resize(); },
     setPrinciple(stepDef) {
       prinRaw = stepDef || null; prin = prinRaw ? evalPrin(prinRaw) : null; keep = null;
-      makePins(); applyLook(); drawChart();
+      updateSlice(); makePins(); applyLook(); drawChart();
       if (prin) frame(explodeTo, true, false); else if (home) camAnim = { p0: camera.position.clone(), t0: controls.target.clone(), p1: home.pos.clone(), t1: home.target.clone(), k: 0 };
     },
     explodeStats() { return { parts: parts.length, moving: parts.filter(r => r.ex.lengthSq() > 1).length }; }
   });
+  Object.defineProperty(api, 'isolated', { get: () => isolated });
+  Object.defineProperty(api, 'cameraState', { get: () => ({ position: camera.position.toArray(), distance: controls.getDistance() }) });
   Object.defineProperty(api, 'triangles', { get: () => renderer.info.render.triangles });
   return api;
 }

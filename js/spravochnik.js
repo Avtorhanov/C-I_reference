@@ -1101,10 +1101,12 @@
       <h4>Искать в одном документе</h4><p><b>«⋯» → «Искать в нём»</b> или лупа в просмотре документа: открывается строка поиска, сверху — документ, ниже — его содержание. Нажмите раздел — откроется его страница, или пишите вопрос.</p>
       <h4>Если не нашлось</h4><p>Спросите другими словами или добавьте синоним в словарь (Настройки): «вольтаж = напряжение = V».</p>`],
     ['3D', `<p class="help-lead">Модель прибора строится на телефоне без сети и без ИИ — по шаблону формы и числам из документа.</p>
-      <h4>Виды приборов</h4><p>Датчик разности давлений с сужающим устройством (диафрагма, стабилизирующая диафрагма или Annubar), ультразвуковой расходомер, вихревой расходомер, стационарный газоанализатор (ИК, термокаталитический, электрохимический, ФИД).</p>
+      <h4>Виды приборов</h4><p>Датчик давления, тепловой расходомер, датчик разности давлений с сужающим устройством (диафрагма, стабилизирующая диафрагма или Annubar), ультразвуковой расходомер, вихревой расходомер, стационарный газоанализатор (ИК, термокаталитический, электрохимический, ФИД).</p>
       <h4>По любому документу</h4><p>«⋯» у документа → <b>«Создать 3D-принцип»</b>. Вид прибора узнаётся по тексту; если не узнан — выберите сами. Числа (диапазоны, пороги, токи, время установления, сообщения прибора) берутся из текста со страницами; чего нет — значение шаблона с пометкой <b>«не проверено»</b>. Размеры — шаблона, свои вводите во вкладке «Размеры».</p>
       <h4>Где</h4><p>Кнопка <b>3D</b> в меню — готовые модели и все документы. Ещё — «⋯» у документа и кнопка «3D-модель» в карточке прибора.</p>
-      <h4>В модели</h4><p>Вращение пальцем, щипок — масштаб, <b>⛶</b> — на весь экран. Разнести, разрез, рентген, подписи; ползунок (перепад, скорость потока, концентрация) → ток и показания; неисправности на деталях; касание детали — найти её в справочнике.</p>`],
+      <h4>В модели</h4><p>Вращение пальцем, щипок — масштаб, <b>⛶</b> — на весь экран. Разнести, разрез, рентген, подписи; ползунок (перепад, скорость потока, концентрация) → ток и показания; неисправности на деталях; касание детали — найти её в справочнике. Во вкладке «Деталь» выберите узел из списка и нажмите «Крупно». В полном экране входной сигнал регулируется внизу.</p>
+      <h4>Каталоги Rosemount</h4><p>Если найдена таблица 3051CD, выберите код диапазона по маркировке. ВПИ сенсора и минимальная шкала берутся из выбранной строки. НПИ и ВПИ настройки задайте отдельно. Схема обвязки условная. Сверяйте исполнение и редакцию документа.</p>
+      <h4>Авторы библиотек</h4><p>3D и управление камерой — three.js r170 и OrbitControls, © 2010–2024 three.js authors (MIT, github.com/mrdoob/three.js). Чтение PDF — PDF.js, Mozilla Foundation (Apache 2.0). Распознавание сканов — Tesseract 5 (проект Tesseract OCR), PP-OCRv5 (PaddlePaddle) и ONNX Runtime (Microsoft).</p>`],
     ['Обмен', `<h4>Отправить</h4><p>Кнопка <b>Отправить</b> собирает файл <b>.toir.json</b>: заметки и неисправности, разделы, словарь, 3D-модели и, по желанию, текст документов и сами файлы. Дальше — меню телефона: другой телефон, Telegram, почта.</p>
       <h4>Принять</h4><p>Такой файл открывает только справочник: «Отправить» → «Принять файл», «+» → «Файлы» или «Открыть с помощью → ТОиР» в APK.</p>
       <h4>Ничего не стирается</h4><p>Новое добавляется. Если запись уже есть — остаётся более свежая правка. Разделы, словарь и модели дописываются.</p>`]
@@ -1213,7 +1215,10 @@
   async function open3dModel(m) {
     if (!m.builtin && m.docId && docs.get(m.docId)) {
       const d = docs.get(m.docId), n = M3.upgrade(m, d);
-      if (n) { M3.store.add(n); m = n; toast('Модель обновлена по документу: конструкция и подписи деталей.', 'ok'); }
+      if (n) {
+        if (!M3.store.add(n)) { toast('Не удалось сохранить обновление модели.', 'err'); return; }
+        try { localStorage.removeItem('toir-3d-pics-' + m.id); } catch (e) {}
+        m = n; toast('Модель обновлена по документу: конструкция и подписи деталей.', 'ok'); }
       await pictures3d(m, d);
     }
     go3d(m);
@@ -1224,28 +1229,59 @@
     const have = M3.store.byDoc(a.doc.id);
     if (have) { open3dModel(have); return; }
     if (!a.ok) { pickKind3d(a.doc); return; }
+    if (a.found.cdRanges) { chooseRange(a); return; }
     make3d(a);
   }
-  async function make3d(a) {
-    const m = M3.buildModel(a);
-    if (!M3.store.add(m)) { toast('Сохранить модель не получилось — хранилище переполнено.', 'err'); return; }
+  function chooseRange(a, old) {
+    const dp = M3.analyze(a.doc, 'pdt-koplanarnyj');
+    const rows = dp.found.cdRanges;
+    openSheet(`<h3>Исполнение 3051CD</h3><p class="sub">${esc(a.doc.name)} · ${esc(rows[0].src.split(',')[0])}. Укажите код по маркировке прибора. Обвязка и настройка 0…ВПИ условные.</p>
+      <label class="lbl" for="cdRange">Код · ВПИ · минимальная шкала</label>
+      <select id="cdRange" style="width:100%;min-height:44px;background:var(--deep);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px;font-size:16px">
+        <option value="">Выберите диапазон</option>
+        ${rows.map(r => `<option value="${r.code}">${r.code} · ${r.max} ${r.unit} · мин. ${r.min} ${r.unit}</option>`).join('')}
+      </select>
+      <div class="foot"><button type="button" data-other>Другой вид</button><button type="button" data-build class="primary" disabled>Создать 3D</button></div>`, sh => {
+      const field = sh.querySelector('#cdRange'), build = sh.querySelector('[data-build]');
+      field.onchange = () => { build.disabled = !field.value; };
+      build.onclick = () => { build.disabled = true; make3d(dp, old, field.value); };
+      sh.querySelector('[data-other]').onclick = () => pickKind3d(a.doc);
+    });
+  }
+  async function make3d(a, old, code) {
+    const m = M3.buildModel(a, code);
+    if (old && old.template === m.template) m.id = old.id;
+    if (!M3.store.add(m)) { const build = $('#sheet [data-build]'); if (build) build.disabled = false; toast('Сохранить модель не получилось — хранилище переполнено.', 'err'); return; }
+    if (old && m.id !== old.id) M3.store.remove(old.id);
     await pictures3d(m, a.doc);
     go3d(m);
   }
   // картинки устройства из документа (рисунок с подписями деталей, внешний вид) — рядом с моделью, на вкладке «Деталь»;
-  // цвет корпуса — по фото, если в модели его ещё нет. Не больше 8 секунд: не успели — модель откроется без картинок.
+  // цвет корпуса — по фото, если в модели его ещё нет. Чертёж с размерами имеет приоритет при параллельном OCR.
   async function pictures3d(m, d) {
     const KEYP = 'toir-3d-pics-' + m.id;
-    try { if (localStorage.getItem(KEYP) || !B.docPictures || !(m.picPages || []).length) return; } catch (e) { return; }
+    if (!B.docPictures || !m.picPages?.length) return;
+    try { if (JSON.parse(localStorage.getItem(KEYP) || '[]')?.length) return; } catch (e) { /* повторить */ }
     toast('Беру рисунки устройства из документа…');
-    let pics = [];
-    try { pics = await Promise.race([B.docPictures(d, m.picPages, 3), new Promise(r => setTimeout(() => r([]), 8000))]); } catch (e) { pics = []; }
+    const drawing = m.picPages.find(p => /3051C Coplanar Flange Dimensional Drawing/i.test(d.pages?.[p - 1] || ''));
+    // Тяжёлый PDF и фоновый OCR делят вычислительные ресурсы. Если нужный
+    // чертёж найден, открываем его первым, без ожидания отрисовки обложки.
+    let pics = [], timeout;
+    try {
+      pics = await Promise.race([
+        B.docPictures(d, drawing ? [drawing] : m.picPages, 3),
+        new Promise(resolve => { timeout = setTimeout(() => resolve([]), drawing ? 20000 : 8000); })
+      ]);
+    } catch (e) { pics = []; }
+    finally { clearTimeout(timeout); }
+    // Не кэшировать таймаут. Следующее открытие повторит попытку.
+    if (!pics.length || !M3.store.get(m.id)) return;
     const legendPages = new Set((m.docParts || []).filter(x => x.n || x.f).map(x => x.p));
-    pics.forEach(x => { x.cap = legendPages.has(x.p) ? 'Устройство (рисунок с подписями деталей)' : x.p === 1 ? 'Обложка документа' : 'Внешний вид'; });
+    pics.forEach(x => { x.cap = x.p === drawing ? 'Габаритный чертёж 3051C' : legendPages.has(x.p) ? 'Устройство (рисунок с подписями деталей)' : x.p === 1 ? 'Обложка документа' : 'Внешний вид'; });
     const col = pics.find(x => x.color);
     const tpl = M3.tplById(m.template);
     if (col && !m.values.color && tpl) { m.values.color = { v: col.color.i, src: `по фото в документе, с. ${col.p} — преобладающий цвет; проверьте` }; M3.store.add(m); }
-    for (let n = pics.length; n >= 0; n--) {   // не влезает в хранилище — меньше картинок
+    for (let n = pics.length; n > 0; n--) {   // не влезает в хранилище — меньше картинок
       try { localStorage.setItem(KEYP, JSON.stringify(pics.slice(0, n).map(({ p, src, cap }) => ({ p, src, cap })))); break; } catch (e) {}
     }
   }
@@ -1258,11 +1294,10 @@
       sh.addEventListener('click', e => {
         const r = e.target.closest('[data-tpl]'); if (!r) return;
         const id = r.dataset.tpl, old = M3.store.byDoc(d.id);
-        if (old && old.template === id) { closeThen(() => open3dModel(old)); return; }
+        if (old && old.template === id && !(id === 'pdt-koplanarnyj' && a.found?.cdRanges)) { closeThen(() => open3dModel(old)); return; }
         const b = M3.analyze(d, id); if (!b || !b.ok) { toast('Не получилось построить модель.', 'err'); return; }
-        b.manual = true;
-        if (old) M3.store.remove(old.id);
-        closeThen(() => make3d(b));
+        if (id === 'pdt-koplanarnyj' && b.found.cdRanges) { chooseRange(b, old); return; }
+        closeThen(() => make3d(b, old));
       });
     });
   }
@@ -1283,7 +1318,7 @@
     if (!M3) { toast('Модуль 3D не загрузился.', 'err'); return; }
     const ms = models3d(), an = analyzeAll();
     const row = m => `<div class="item" role="button" tabindex="0" data-m="${esc(m.id)}"><span class="badge d3">${IC.d3}</span><span class="tx"><b>${esc(m.name)}</b><span class="m">${m.builtin ? `${esc(m.kind)} · встроенная` : `${esc((M3.tplById(m.template) || {}).short || '')} · по документу «${esc(m.doc)}»`}</span></span>${m.builtin ? IC.chev : `<button type="button" class="more" data-mdel="${esc(m.id)}" aria-label="Удалить модель ${esc(m.name)}">${IC.del}</button>`}</div>`;
-    const cand = a => { const have = M3.store.byDoc(a.doc.id), f = M3.summary(a); return `<div class="cand"><b>${esc(a.doc.name)}</b><div class="why">${esc(a.kind)}${f.length ? ' · из документа: ' + f.map(x => `<span class="pill ok">${esc(x)}</span>`).join('') : ' · чисел в тексте не нашлось — значения шаблона «не проверено»'}</div><div class="row"><button type="button" class="${have ? '' : 'primary'}" data-mk="${esc(a.doc.id)}">${IC.d3}${have ? 'Открыть модель' : 'Создать 3D-принцип'}</button><button type="button" data-kind="${esc(a.doc.id)}">Другой вид</button></div></div>`; };
+    const cand = a => { const have = M3.store.byDoc(a.doc.id), f = M3.summary(a); return `<div class="cand"><b>${esc(a.doc.name)}</b><div class="why">${a.found.cdRanges ? 'Каталог с несколькими исполнениями' : esc(a.kind)}${f.length ? ' · из документа: ' + f.map(x => `<span class="pill ok">${esc(x)}</span>`).join('') : ' · чисел в тексте не нашлось — значения шаблона «не проверено»'}</div><div class="row"><button type="button" class="${have ? '' : 'primary'}" data-mk="${esc(a.doc.id)}">${IC.d3}${have ? 'Открыть модель' : a.found.cdRanges ? 'Выбрать 3051CD' : 'Создать 3D-принцип'}</button><button type="button" data-kind="${esc(a.doc.id)}">Другой вид</button></div></div>`; };
     const noneRow = a => `<div class="cand no"><b>${esc(a.doc.name)}</b><div class="why">${esc(a.why)}</div><div class="row"><button type="button" data-kind="${esc(a.doc.id)}">${IC.d3}${M3.store.byDoc(a.doc.id) ? 'Вид модели' : 'Выбрать вид'}</button>${M3.store.byDoc(a.doc.id) ? `<button type="button" data-mk="${esc(a.doc.id)}">Открыть модель</button>` : ''}</div></div>`;
     openSheet(`<h3>3D-модели</h3><p class="sub">Модель строится на телефоне без сети — по шаблону формы и числам из документа. Чего нет в документе, помечено «не проверено».</p>
       <p class="cap" style="margin:6px 2px">Готовые</p><div class="m3">${ms.map(row).join('')}</div>

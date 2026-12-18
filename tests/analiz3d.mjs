@@ -109,5 +109,38 @@ const an = (d, force) => M.analyze(d, force);
   ok('«Advant2» в имени файла → модель Advant 2', e.found.cons.model && e.found.cons.model.v === 'Advant 2', e.found.cons.model);
 }
 
+// Синтетический каталог. Значения намеренно отличаются от паспорта.
+{
+  const catalog = pdf('Rosemount 3051CD', [
+    'Pressure transmitter. Pressure transmitter. Pressure transmitter.\nError ±0.1% of URL/1000 psi',
+    'Minimum Span Range and Sensor Limits\nUpper (URL) Lower (LRL)\n3051CD Differential\n' +
+    '0 0.2 inH 2 O (mbar) 5 inH\n2\nO (mbar) -5 inH 2 O\n2 1.5 psi 150 psi -150 psi\n3 4 psi 400 psi -40 psi',
+    'Power supply for 4–20 mA HART\nSensor operates on 11.5 to 36 Vdc\nMaximum loop resistance = 43.1 x (Power supply voltage - 11.5)\nMinimum of 265 Ω to communicate',
+    'Output code Linear Output Fail High Fail Low\nA 3.9 d I d 20.8 I t 21.9 mA I d 3.65 mA\nNAMUR option',
+    '3051C Coplanar Flange Dimensional Drawing\nIEC 61518\n2.126 (54) ±0.012 in.\nConnection Centers\n¼–18 NPT on Coplanar Flange\n1\n/ 2–14 NPT Conduit Connection',
+    'Damping from 0 to 17 seconds. Optional Annubar hardware.'
+  ]);
+  const a = an(catalog), f = a.found;
+  ok('явный код CD важнее общего заголовка', a.template === 'pdt-koplanarnyj');
+  ok('разные шкалы без автоподстановки и без LRL с ошибкой', !f.url && !f.pe && f.cdRanges?.length === 2, f.cdRanges);
+  const m = M.buildModel(a, '2');
+  ok('чертёж добавлен к модели', m.picPages.includes(5));
+  ok('выбранные пределы взяты из строки 2', m.signal.url.v === 150 && m.signal.unit === 'psi' && m.signal.minSpan.v === 1.5);
+  ok('код 0 допустим, исходный разбор не изменён', M.buildModel(a, '0').signal.url.v === 5 && !f.url);
+  ok('авария отдельно от насыщения и соседней опции', f.alarm.lo === 3.65 && f.alarm.hi === 21.9 && !f.alarm.namur);
+  ok('английские единицы и переносы', f.supply.min === 11.5 && f.rload.k === 43.1 && f.hart.v === 265 && f.damping.max === 17);
+  ok('размеры чертежа с номером страницы', m.values.A.v === 54 && m.values.A.src.startsWith('с. 5') && m.values.conn.v === '1/4–18 NPT' && m.values.elec.v === '1/2–14 NPT');
+  ok('без изменений нет пересборки', !M.upgrade(m, catalog));
+  catalog.ocrAt = [1]; catalog.ocr = ['новая страница'];
+  ok('после OCR сохраняется выбранный код', M.upgrade(m, catalog)?.rangeCode === '2');
+  const first = an(catalog);
+  catalog.ocrAt.push(1); catalog.ocr.push('текст второй страницы');
+  ok('вторая страница OCR обновляет кэш', an(catalog) !== first);
+  const error = an(pdf('Датчик давления', ['Датчик давления. Error ±0.1% of URL/1000 psi\nPower supply 12 to 36 Vdc\nLoop resistance = 42.5 (Power supply voltage – 10.5)']));
+  ok('выражение погрешности и противоречивая нагрузка исключены', !error.found.url && !error.found.rload);
+  const vv = an(pdf('ТИК-ВВ', ['Вибростенд для испытания вибропреобразователей. Вибростенд ТИК-ВВ.']));
+  ok('неподдерживаемая конструкция распознана', !vv.ok && vv.other === 'вибростенд');
+}
+
 console.log(bad ? `\nНе сходится: ${bad}` : '\nВсё сходится');
 process.exit(bad ? 1 : 0);

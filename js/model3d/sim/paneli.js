@@ -11,7 +11,7 @@ const kv = items => `<div class="kv">${items.map(([id, t]) => `<div><small>${t}<
 const slider = (id, label, min, max, step, val) => `<div class="f"><label for="${id}">${label} <span id="${id}V"></span></label><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"></div>`;
 
 export function createWork({ dev, tpl, el, esc }) {
-  const s = dev.signal, $ = id => el.querySelector('#' + id);
+  const s = dev.signal, $ = id => el.querySelector('#' + id) || document.querySelector('#liveControl #' + id);
   const src = (t, x) => `<p class="src">${esc(t)}${x ? ' — ' + esc(x) : ''}</p>`;
   const setText = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t; };
   const notesHtml = r => r.notes.map(n => `<div class="note">${esc(n)}</div>`).join('');

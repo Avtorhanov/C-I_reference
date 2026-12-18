@@ -10,6 +10,7 @@ import { createSim, defaults, checkRange, fmt } from './signal.js';
 import { qFromDp } from './sim/raschet.js';
 
 const $ = s => document.querySelector(s);
+const num = v => String(v).trim() ? Number(String(v).replace(',', '.')) : NaN;
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const qs = new URLSearchParams(location.search), userId = qs.get('model'), devId = qs.get('pribor') || 'rosemount-3051cd';
 function userModel(id) { try { return (JSON.parse(localStorage.getItem('toir-3d-modeli') || '[]') || []).find(m => m.id === id) || null; } catch (e) { return null; } }
@@ -20,14 +21,18 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
 (async () => {
   let dev, tpl;
   try {
+    if (!userId && !/^[a-z0-9-]+$/.test(devId)) throw new Error('нет прибора');
     dev = userId ? userModel(userId) : await (await fetch(`js/model3d/pribory/${devId}.json`)).json();
-    if (!dev) throw new Error('нет модели');
+    if (!dev || !/^[a-z0-9-]+$/.test(dev.template)) throw new Error('нет модели');
     tpl = await (await fetch(`js/model3d/shablony/${dev.template}.json`)).json();
-  } catch (e) { $('#sub').textContent = 'Не удалось открыть описание прибора.'; return; }
-  // справочник рядом? (в отдельной пробной странице его нет — тогда без кнопки «назад» и без перехода в поиск)
-  const hasApp = await fetch('js/spravochnik.js', { method: 'HEAD' }).then(r => r.ok).catch(() => false);
-  if (!hasApp) $('#back').hidden = true;
-
+  } catch (e) {
+    $('#sub').textContent = 'Не удалось открыть описание прибора.';
+    $('#sceneError').hidden = false;
+    $('#sceneError').textContent = 'Вернитесь в справочник и откройте модель из списка 3D на этом устройстве.';
+    $('.vtools').hidden = $('.tabs3').hidden = $('.pane').hidden = $('#readout').hidden = true;
+    return;
+  }
+  // index.html входит в оболочку PWA и APK. HEAD не обслуживается офлайн.
   $('#ttl').textContent = dev.name;
   $('#sub').textContent = `${dev.isa.split(' ')[0]} · шаблон «${tpl.name.split(',')[0].toLowerCase()}» · ${dev.user ? 'по документу' : 'проба'}`;
   document.title = `${dev.name} — 3D`;
@@ -35,7 +40,10 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   /* ---------- размеры: шаблон ← документ ← пользователь ---------- */
   const KEY = 'toir-3d-' + dev.id;
   let mine = {}; try { mine = JSON.parse(localStorage.getItem(KEY) || '{}').values || {}; } catch (e) {}
-  const saveMine = () => { try { localStorage.setItem(KEY, JSON.stringify({ values: mine })); } catch (e) {} };
+  const saveMine = () => {
+    try { localStorage.setItem(KEY, JSON.stringify({ values: mine })); }
+    catch (e) { toast('Хранилище недоступно. Изменения действуют до закрытия страницы.'); }
+  };
   const valueOf = p => mine[p.id] ?? dev.values[p.id]?.v ?? p.def;
   const statusOf = p => mine[p.id] !== undefined ? ['me', 'введено вами'] : dev.values[p.id] ? ['doc', 'из документа, ' + dev.values[p.id].src] : ['nv', p.text || p.choice ? 'не проверено · в документе не найдено' : 'не проверено · размер шаблона'];
   const allValues = () => Object.fromEntries(tpl.params.map(p => [p.id, valueOf(p)]));
@@ -58,7 +66,20 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     return { names, rows };
   })();
   let pics = []; try { pics = JSON.parse(localStorage.getItem('toir-3d-pics-' + dev.id) || '[]') || []; } catch (e) {}
-  const viewer = createViewer({ canvas: $('#cv'), labels: $('#labels') });
+  let viewer;
+  const notice = message => {
+    $('#sceneError').textContent = message;
+    $('#sceneError').hidden = !message;
+  };
+  try { viewer = createViewer({ canvas: $('#cv'), labels: $('#labels') }); }
+  catch (error) {
+    console.error(error);
+    notice('Не удалось запустить 3D. Для просмотра нужен WebGL 2. Проверьте поддержку графики в браузере.');
+    $('.vtools').hidden = $('.tabs3').hidden = $('.pane').hidden = $('#readout').hidden = true;
+    return;
+  }
+  $('#cv').addEventListener('webglcontextlost', () => notice('Графика временно недоступна. Ожидание восстановления…'));
+  $('#cv').addEventListener('webglcontextrestored', () => notice(''));
   const rebuild = () => { viewer.build(tpl, vals, { names: legend.names }); if (prin && prin.on) showStep(); };
   let prin = null;
   rebuild();
@@ -75,7 +96,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   const cap = document.createElement('div');
   cap.className = 'prin-cap'; cap.hidden = true; cap.setAttribute('role', 'status');
   cap.innerHTML = `<div class="ph"><b class="pt"></b><span class="pn"></span>
-    <button type="button" class="pp" aria-label="Предыдущий шаг">‹</button><button type="button" class="px" aria-label="Следующий шаг">›</button><button type="button" class="pc" aria-label="Закрыть">✕</button></div>
+    <button type="button" class="inspect" hidden>Крупно</button><button type="button" class="pp" aria-label="Предыдущий шаг">‹</button><button type="button" class="px" aria-label="Следующий шаг">›</button><button type="button" class="pc" aria-label="Закрыть">✕</button></div>
     <div class="pbody"><p class="ptx"></p><div class="pnv"></div></div><div class="plv"></div>`;
   stageBox.appendChild(pBtn); stageBox.appendChild(cap);
   const q = sel => cap.querySelector(sel);
@@ -87,41 +108,73 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     const steps = prinSteps(); if (!steps.length) { setPrin(false); return; }
     prin.i = Math.max(0, Math.min(steps.length - 1, prin.i));
     const st0 = steps[prin.i];
+    q('.inspect').hidden = true;
     q('.pt').textContent = st0.t; q('.pn').textContent = `${prin.i + 1}/${steps.length}`;
     q('.ptx').textContent = st0.x; q('.pnv').textContent = st0.nv || ''; q('.pnv').hidden = !st0.nv;
     q('.pp').disabled = prin.i === 0; q('.px').disabled = prin.i === steps.length - 1;
     q('.pp').hidden = q('.px').hidden = q('.pn').hidden = false; q('.pbody').hidden = prin.short;
-    fitInset();
     viewer.setPrinciple(st0);
+    // График присутствует лишь на отдельных шагах. Пересчитать нижнее поле после отрисовки.
+    fitInset(); viewer.reset();
   }
   // модель — под подписью: камера считает кадр по видимой части
-  const fitInset = () => { const ro = $('#readout'); viewer.setInsetTop(cap.hidden ? 0 : cap.offsetTop + cap.offsetHeight + 4, cap.hidden || !ro ? 0 : stageBox.clientHeight - ro.offsetTop + 4); };
+  function fitInset() {
+    const bottom = Math.max(...['#readout', '.chart3d', '.prin-btn'].map(sel => {
+      const el = $(sel);
+      return el?.offsetHeight ? stageBox.clientHeight - el.offsetTop + 4 : 0;
+    }));
+    viewer.setInsetTop(cap.hidden ? 0 : cap.offsetTop + cap.offsetHeight + 4, cap.hidden ? 0 : bottom);
+  }
+  function fitStage() {
+    if (!cap.hidden) capTop();
+    fitInset();
+    viewer.reframe();
+  }
+  if ('ResizeObserver' in window) {
+    const observer = new ResizeObserver(fitStage);
+    observer.observe(stageBox); observer.observe(cap);
+  }
   function setPrin(on) {
+    if (viewer.isolated) viewer.isolate(null);
+    if (on) { prin.i = 0; picked = null; viewer.select(null); renderPart(); }
+    prin.live = ''; q('.plv').textContent = '';
     prin.on = !!on && prinSteps().length > 0; prin.part = null;
     pBtn.hidden = prin.on || !prinSteps().length; cap.hidden = !prin.on;
     // в «принципе» модели нужно больше места: сцена выше (вкладки уходят ниже), на выходе — как было
     stageBox.classList.toggle('prin-on', prin.on);
+    $('#slice').hidden = !look.cut || prin.on;
     if (prin.on) {
       capTop(); prin.short = false;
       // газоанализатор без газа ничего не покажет: для показа — 40 % диапазона (ползунок «Работа» сдвигается)
-      if (work && tpl.sim === 'gaz' && !(work.st.c > 0)) { work.st.c = +(dev.signal.range.hi * 0.4).toFixed(1); const sl = document.querySelector('#workGen #c'); if (sl) sl.value = work.st.c; }
+      if (work && tpl.sim === 'gaz' && !(work.st.c > 0)) { work.st.c = +(dev.signal.range.hi * 0.4).toFixed(1); const sl = document.querySelector('#c'); if (sl) sl.value = work.st.c; }
       showStep();
-    } else { viewer.setInsetTop(0); viewer.setPrinciple(null); setTimeout(() => viewer.reset(), 80); }
+    } else { viewer.setInsetTop(0); viewer.setPrinciple(null); viewer.reset(); }
   }
   // касание детали вне «принципа» — короткая подпись «что это и зачем» на модели (полностью — вкладка «Деталь»)
   function showPartChip(id) {
     if (prin.on) return;
     const p = id && viewer.info(id);
-    if (!p) { cap.hidden = true; prin.part = null; return; }
+    if (!p) { cap.hidden = true; prin.part = null; $('#slice').hidden = !look.cut; fitInset(); return; }
+    $('#slice').hidden = true;
+    q('.inspect').hidden = false;
+    q('.inspect').textContent = viewer.isolated ? 'В сборе' : 'Крупно';
     prin.part = id; capTop();
     const info = String(p.info || '').replace(/^По документу:[^.]*\.\s*/, '');
     const first = (info.match(/^.*?[.!?](\s|$)/) || [info])[0].trim();
     q('.pt').textContent = p.name; q('.ptx').textContent = first.length > 170 ? first.slice(0, 168).replace(/\s+\S*$/, '') + '…' : first;
-    q('.plv').textContent = ''; q('.pnv').hidden = true; q('.pbody').hidden = !first;
+    q('.plv').textContent = ''; q('.pnv').hidden = true; q('.pbody').hidden = !first || !!viewer.isolated;
     q('.pp').hidden = q('.px').hidden = q('.pn').hidden = true; cap.hidden = false;
   }
+  q('.inspect').onclick = () => {
+    if (viewer.isolated) viewer.isolate(null);
+    else {
+      if (look.cut) { look.cut = false; viewer.setCut(false); $('[data-v=cut]').setAttribute('aria-pressed', false); }
+      viewer.isolate(picked);
+    }
+    showPartChip(picked);
+  };
   pBtn.addEventListener('click', () => setPrin(true));
-  q('.pc').addEventListener('click', () => { if (prin.on) setPrin(false); else { viewer.select(null); cap.hidden = true; prin.part = null; } });
+  q('.pc').addEventListener('click', () => { if (prin.on) setPrin(false); else { if (viewer.isolated) viewer.isolate(null); viewer.select(null); viewer.onPick(null); } });
   q('.pp').addEventListener('click', () => { prin.i--; showStep(); });
   q('.px').addEventListener('click', () => { prin.i++; showStep(); });
   q('.pt').addEventListener('click', () => { if (!prin.on) return; prin.short = !prin.short; q('.pbody').hidden = prin.short; fitInset(); viewer.reset(); });
@@ -134,20 +187,44 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   document.querySelector('.vtools').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     const v = b.dataset.v;
-    if (v === 'reset') { viewer.reset(); return; }
+    if (v === 'reset') {
+      if (viewer.isolated) { viewer.isolate(null); viewer.select(null); viewer.onPick(null); }
+      viewer.reset(); return;
+    }
     if (v === 'full') { setFull(!document.body.classList.contains('fs')); return; }
     look[v] = !look[v]; b.setAttribute('aria-pressed', look[v]);
     if (v === 'explode') viewer.setExplode(look[v]);
-    if (v === 'cut') viewer.setCut(look[v]);
+    if (v === 'cut') {
+      if (prin.on) setPrin(false);
+      if (viewer.isolated) viewer.isolate(null);
+      if (picked) { viewer.select(null); viewer.onPick(null); }
+      viewer.setCut(look.cut);
+      $('#slice').hidden = !look.cut;
+      fitStage();
+    }
     if (v === 'xray') viewer.setXray(look[v]);
     if (v === 'labels') viewer.setLabels(look[v]);
   });
 
   /* ---------- на весь экран: модель занимает экран, панели прячутся; «Назад» телефона или ✕ — выход ---------- */
   const stage = $('#stage');
+  $('#slice input').oninput = e => {
+    viewer.setSlice(e.target.valueAsNumber / 100);
+    $('#slice output').textContent = e.target.value + ' %';
+  };
   function setFull(on, fromHistory) {
     if (on === document.body.classList.contains('fs')) return;
     document.body.classList.toggle('fs', on);
+    // Переносим сам регулятор. Диапазон, единицы и расчёт остаются общими.
+    if (on) {
+      const input = $(generic ? '#workGen input[type=range]' : '#dp');
+      const value = $('#' + input.id + 'V');
+      const row = input.closest('.f'), label = row.querySelector('label');
+      const caption = document.createElement('label');
+      caption.htmlFor = input.id; caption.textContent = generic ? (input.id === 'c' ? 'Газ' : 'Скорость') : dev.signal.gauge ? 'P' : 'ΔP';
+      $('#liveControl').replaceChildren(caption, input, value);
+      stage.restoreInput = () => { label.append(value); row.append(input); caption.remove(); };
+    } else stage.restoreInput?.();
     document.querySelector('[data-v=full]').setAttribute('aria-pressed', on);
     document.querySelector('[data-v=full]').setAttribute('aria-label', on ? 'Выйти из полного экрана' : 'На весь экран');
     if (on) {
@@ -157,7 +234,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
       try { if (document.fullscreenElement) document.exitFullscreen(); else if (document.webkitFullscreenElement) document.webkitExitFullscreen(); } catch (e) {}
       if (!fromHistory && history.state && history.state.fs) history.back();
     }
-    setTimeout(() => { if (!cap.hidden) { capTop(); if (prin.on) fitInset(); } viewer.reset(); }, 60);
+    requestAnimationFrame(fitStage);
   }
   addEventListener('popstate', () => { if (document.body.classList.contains('fs')) setFull(false, true); });
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('fs')) setFull(false); });
@@ -196,14 +273,20 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   } else st = setupDP();
   function setupDP() {
   const s = dev.signal, st = defaults(dev), sim = createSim(dev);
-  $('#dp').max = (s.url.v * 1.15).toFixed(1); $('#dp').value = st.dp;
+  const precision = Math.min(7, Math.max(2, 4 - Math.floor(Math.log10(s.url.v))));
+  const pressure = x => fmt(x, precision).replace(/(,\d*?[1-9])0+$|,0+$/, '$1');
+  $('#dp').step = 'any';
+  $('#dp').min = dev.rangeCode ? -s.url.v : 0;
+  $('#dp').max = s.url.v * 1.15; $('#dp').value = st.dp;
   if (tpl.dpLabel) $('label[for=dp]').firstChild.textContent = tpl.dpLabel + ' ';
   $('#lrv').value = st.lrv; $('#urv').value = st.urv;
-  $('#damp').min = s.damping.min; $('#damp').max = 10; $('#damp').value = st.damping;
+  $('#U').max = Math.max(45, s.supply.max);
+  $('#damp').min = s.damping.min; $('#damp').max = s.damping.max; $('#damp').step = 'any'; $('#damp').value = st.damping;
   $('#U').value = st.U; $('#R').value = st.R;
   $('#srcRange').textContent = `${s.lrv.src[0].toUpperCase() + s.lrv.src.slice(1)}. ВПИ датчика ${fmt(s.url.v, 2)} ${s.unit} — ${s.url.src}.`;
+  $('#srcRange').textContent += ` Минимальная шкала ${s.minSpan.v} ${s.unit} (${s.minSpan.src}).`;
   $('#srcTransfer').textContent = s.transfer.src + '. Отсечка малых расходов — не проверено, не моделируется.';
-  $('#srcDamp').textContent = s.damping.src + '. Ползунок до 10 с, в приборе до 60 с.';
+  $('#srcDamp').textContent = s.damping.src + '.';
   $('#srcAlarm').textContent = s.alarm.src + '.';
   $('#srcSupply').textContent = s.supply.src + '. Сопротивление и напряжение источника задаёте вы.';
   $('#srcAll').innerHTML = `${srcAllHtml}<br><br>${esc(s.static.src)}.`;
@@ -214,23 +297,34 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     paint();
   }
   seg('#segTransfer', 'transfer'); seg('#segAlarmSet', 'alarmSet'); seg('#segAlarmLvl', 'alarmLevel');
-  const num = v => Number(String(v).replace(',', '.'));
   $('#dp').addEventListener('input', e => { st.dp = num(e.target.value); });
+  $('#points').onclick = e => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    $('#dp').value = st.lrv + (st.urv - st.lrv) * Number(button.dataset.pct) / 100;
+    $('#dp').dispatchEvent(new Event('input'));
+  };
   $('#damp').addEventListener('input', e => { st.damping = num(e.target.value); });
   $('#U').addEventListener('input', e => { st.U = num(e.target.value); });
   $('#R').addEventListener('input', e => { st.R = num(e.target.value); });
   for (const id of ['lrv', 'urv']) $('#' + id).addEventListener('input', e => {
     const v = num(e.target.value); if (!isFinite(v)) return;
     st[id] = v;
+    $('#dp').min = Math.min(dev.rangeCode ? -s.url.v : 0, st.lrv, st.urv);
+    $('#dp').max = Math.max(s.url.v * 1.15, st.lrv, st.urv);
+    st.dp = $('#dp').valueAsNumber;
     $('#rangeWarn').innerHTML = checkRange(dev, st.lrv, st.urv).map(w => `<div class="note">${esc(w)}</div>`).join('');
   });
 
+  for (const id of ['lrv', 'urv']) $('#' + id).onchange = e => {
+    if (!Number.isFinite(num(e.target.value))) e.target.value = st[id];
+  };
   const STATE = { ok: 'норма', range: 'вне шкалы', alarm: 'авария', open: 'обрыв', nopower: 'нет питания' };
-  let last = null, uiT = 0, prev = performance.now();
+  let uiT = 0, prev = performance.now();
   function tick(now) {
     requestAnimationFrame(tick);
     const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
-    const r = sim.step(st, dt); last = r;
+    const r = sim.step(st, dt);
     const off = r.state === 'open' || r.state === 'nopower';
     viewer.setSim({
       defl: r.defl, flow: tpl.flowFixed !== undefined ? tpl.flowFixed : Math.sqrt(Math.max(0, st.dp) / s.url.v),
@@ -238,21 +332,26 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
       lcd: off ? '' : `${r.I.toFixed(2)}\nмА  ${Math.max(0, Math.min(100, r.pct)).toFixed(1)} %`
     });
     if (now - uiT < 100) return; uiT = now;
-    $('#dpV').textContent = `${fmt(st.dp, 1)} ${s.unit}`;
-    $('#dampV').textContent = `${fmt(st.damping, 1)} с`;
+    for (const button of $('#points').children) {
+      const match = st.urv !== st.lrv && Math.abs(100 * (st.dp - st.lrv) / (st.urv - st.lrv) - Number(button.dataset.pct)) < 0.001;
+      if (button.getAttribute('aria-pressed') !== String(match)) button.setAttribute('aria-pressed', match);
+    }
+    $('#dpV').textContent = `${pressure(st.dp)} ${s.unit}`;
+    $('#dampV').textContent = `${fmt(st.damping, 2)} с`;
     $('#UV').textContent = `${fmt(st.U, 1)} В`;
     $('#RV').textContent = `${fmt(st.R)} Ом · Rmax ${fmt(Math.max(0, r.Rmax))} Ом`;
-    $('#kSensed').textContent = `${fmt(r.sensed, 1)} ${s.unit}`;
+    $('#kSensed').textContent = `${pressure(r.sensed)} ${s.unit}`;
     $('#kPct').textContent = `${fmt(r.pct, 1)} %`;
     $('#kI').textContent = `${fmt(r.I, 2)} мА`;
     $('#kState').textContent = r.limited ? 'упор по контуру' : STATE[r.state];
     $('#roI').textContent = `${fmt(r.I, 2)} мА`;
-    $('#roS').textContent = `${fmt(r.sensed, 1)} ${s.unit} · ${r.limited ? 'упор по контуру' : STATE[r.state]}`;
+    $('#roS').textContent = `${pressure(r.sensed)} ${s.unit} · ${r.limited ? 'упор по контуру' : STATE[r.state]}`;
     if (prin.on) {
       // расход по перепаду: Q/Qмакс = √(ΔP/ΔPвпи); ток — по настройке (линейная по ΔP или с корнем — тогда по Q)
       const qv = qFromDp(st.dp, st.urv) * 100;
-      setLive(s.gauge ? `P ${fmt(st.dp, 1)} ${s.unit} → ${fmt(r.pct, 1)} % шкалы → ${fmt(r.I, 2)} мА`
-        : `ΔP ${fmt(st.dp, 1)} ${s.unit} → Q ≈ ${fmt(qv, 0)} % Qмакс → ${fmt(r.I, 2)} мА${st.transfer === 'sqrt' ? ' (корень)' : ''}`);
+      setLive(s.gauge ? `P ${pressure(st.dp)} ${s.unit} → ${fmt(r.pct, 1)} % шкалы → ${fmt(r.I, 2)} мА`
+        : st.dp < 0 || st.urv <= 0 ? `ΔP ${pressure(st.dp)} ${s.unit} → ${fmt(r.I, 2)} мА · расчёт расхода недоступен`
+        : `ΔP ${pressure(st.dp)} ${s.unit} → Q ≈ ${fmt(qv, 0)} % Qмакс → ${fmt(r.I, 2)} мА${st.transfer === 'sqrt' ? ' (корень)' : ''}`);
     }
     const ro = $('#readout'); ro.classList.toggle('alarm', r.state === 'alarm' || off); ro.classList.toggle('warn', r.state === 'range' || r.limited);
     const html = r.notes.map(n => `<div class="note">${esc(n)}</div>`).join('');
@@ -274,9 +373,10 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   /* ---------- неисправности ---------- */
   function setFault(id, on) {
     if (on) st.faults.add(id); else st.faults.delete(id);
+    renderFaults();
     const parts = []; for (const f of tpl.faults) if (st.faults.has(f.id) && holds(f.when)) parts.push(...f.parts);
     viewer.setFaultParts(parts);
-    renderFaults(); if (!$('#tab-part').hidden) renderPart();
+    if (!$('#tab-part').hidden) renderPart();
   }
   const faultSrc = f => {
     const d = dev.faults?.[f.id]?.doc;
@@ -298,7 +398,16 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
 
   /* ---------- деталь ---------- */
   let picked = null;
+  $('#partSelect').onchange = e => {
+    const id = e.target.value || null;
+    if (prin.on) setPrin(false);
+    if (viewer.isolated) viewer.isolate(null);
+    viewer.select(id); viewer.onPick(id);
+    stage.scrollIntoView({ block: 'nearest' });
+  };
   function renderPart() {
+    $('#partSelect').innerHTML = '<option value="">Вся сборка и рисунки документа</option>' +
+      viewer.picks().map(p => `<option value="${esc(p.id)}"${picked === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
     const p = picked && viewer.info(picked);
     if (!p) { $('#partBox').innerHTML = '<p class="empty">Коснитесь детали на модели или подписи.</p>' + docHtml(); return; }
     const faults = tpl.faults.filter(f => f.parts.some(x => x.split('#')[0] === p.id) && holds(f.when));
@@ -339,34 +448,52 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     $('#dimList').innerHTML = (cons.length ? `<h2 class="cap sec">Конструкция по документу</h2>${cons.map(one).join('')}<h2 class="cap sec">Размеры</h2>` : '') + dims.map(one).join('');
   }
   renderDims();
-  let rebuildT = 0;
+  function refreshGeometry() {
+    saveMine(); vals = allValues();
+    rebuild();
+    if (picked && !viewer.info(picked)) { picked = null; showPartChip(null); }
+    setFault('', false);
+    if ($('#tab-part').hidden) renderPart();
+    viewer.focus([]);
+  }
   $('#dimList').addEventListener('focusin', e => { const p = tpl.params.find(x => x.id === e.target.dataset.p); if (p) viewer.focus(p.parts); });
   $('#dimList').addEventListener('focusout', () => viewer.focus([]));
   $('#dimList').addEventListener('change', e => {
     const p = tpl.params.find(x => x.id === e.target.dataset.p); if (!p) return;
-    if (p.text) { mine[p.id] = e.target.value.trim(); saveMine(); vals = allValues(); if (p.parts && p.parts.length) rebuild(); renderDims(); return; }
-    if (p.choice) {
-      mine[p.id] = Number(e.target.value); saveMine(); vals = allValues();
-      rebuild(); renderFaults(); setFault('', false); viewer.focus(p.parts); renderDims();
-      toast(`${p.name}: ${choiceName(p)}.`); return;
+    if (p.text) mine[p.id] = e.target.value.trim().slice(0, 80);
+    else {
+      let v = num(e.target.value);
+      if (!Number.isFinite(v)) { toast('Нужно число.'); e.target.value = valueOf(p); return; }
+      if (!p.choice && (v < p.min || v > p.max)) {
+        v = Math.min(p.max, Math.max(p.min, v));
+        toast(`Для шаблона ${p.sym}: от ${p.min} до ${p.max} ${p.unit || ''}.`);
+      }
+      mine[p.id] = v;
     }
-    let v = num(e.target.value);
-    if (!isFinite(v)) { toast('Нужно число.'); e.target.value = valueOf(p); return; }
-    if (v < p.min || v > p.max) { v = Math.min(p.max, Math.max(p.min, v)); toast(`Для шаблона ${p.sym}: от ${p.min} до ${p.max}${p.unit ? ' ' + p.unit : ''}.`); }
-    mine[p.id] = v; saveMine(); vals = allValues();
-    clearTimeout(rebuildT); rebuildT = setTimeout(() => { rebuild(); viewer.setFaultParts([...st.faults].flatMap(id => tpl.faults.find(f => f.id === id)?.parts || [])); viewer.focus(p.parts); renderDims(); }, 150);
+    refreshGeometry();
+    // Не заменять остальные поля при переходе между ними с клавиатуры.
+    e.target.value = valueOf(p);
+    const tag = e.target.closest('.dim3').querySelector('.tag');
+    tag.className = 'tag me'; tag.textContent = 'введено вами';
   });
-  $('#dimsReset').addEventListener('click', () => { mine = {}; saveMine(); vals = allValues(); rebuild(); renderFaults(); renderDims(); toast('Размеры шаблона по умолчанию — не проверено.'); });
+  $('#dimsReset').addEventListener('click', () => {
+    mine = {}; refreshGeometry(); renderDims();
+    toast('Восстановлены данные документа и исходные параметры шаблона.');
+  });
 
   /* ---------- общие кнопки: поиск, показать деталь, переключатели ---------- */
   document.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.f) setFault(b.dataset.f, !st.faults.has(b.dataset.f));
     else if (b.dataset.q) {
-      if (!hasApp) { toast('Здесь справочника нет — откройте модель из приложения: кнопка 3D в меню.'); return; }
       location.href = `index.html?q=${encodeURIComponent(b.dataset.q)}&pribor=${encodeURIComponent(dev.device)}`;
     }
-    else if (b.dataset.show) { picked = b.dataset.show; viewer.select(picked); renderPart(); tab('part'); showPartChip(picked); }
+    else if (b.dataset.show) {
+      if (prin.on) setPrin(false);
+      if (viewer.isolated) viewer.isolate(null);
+      viewer.select(b.dataset.show); viewer.onPick(b.dataset.show);
+      stage.scrollIntoView({ block: 'nearest' });
+    }
     else if (b.dataset.tab && !b.closest('.tabs3')) tab(b.dataset.tab);
   });
 })();

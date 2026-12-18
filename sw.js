@@ -24,8 +24,9 @@
  *           новые шаблоны: датчик давления, тепловой (термомассовый) расходомер.
  * toir-v16: 3D — «Принцип работы» у всех шаблонов, единый вид (токены), разбор документа проверен на 8 руководствах.
  * toir-v17: pdf.js 3.11.174 (js/pdfjs/) и шрифты IBM Plex (fonts/) в приложении — без cdnjs и Google Fonts.
+ * toir-v18: диапазоны 3051CD из таблиц, изоляция узлов, подвижный разрез и управление сигналом во весь экран.
  */
-var VERSION = 'toir-v17';
+var VERSION = 'toir-v18';
 var OCR_CACHE = 'toir-ocr-1';   // модели — в своём кэше: при обновлении приложения 40 МБ не скачиваются заново
 var SHELL = [
   './',
@@ -105,7 +106,7 @@ self.addEventListener('install', function (e) {
 self.addEventListener('activate', function (e) {
   e.waitUntil(
     caches.keys().then(function (keys) {
-      return Promise.all(keys.filter(function (k) { return k !== VERSION && k !== OCR_CACHE; }).map(function (k) { return caches.delete(k); }));
+      return Promise.all(keys.filter(function (k) { return /^toir-v\d+$/.test(k) && k !== VERSION; }).map(function (k) { return caches.delete(k); }));
     }).then(function () { return self.clients.claim(); })
   );
 });
@@ -129,7 +130,7 @@ self.addEventListener('fetch', function (e) {
   if (url.origin !== location.origin) return; // внешние ссылки (скачивание по ссылке с Диска) не трогаем
 
   // Модели распознавания: кэш → сеть с сохранением (докачка после оборванной установки)
-  if (/\/js\/ocr\/(tesseract|ppocr)\/|\/js\/vendor\//.test(url.pathname)) { cacheFirst(e, null, OCR_CACHE); return; }
+  if (/\/js\/ocr\/(tesseract|ppocr)\/|\/js\/vendor\/(?!three\/)/.test(url.pathname)) { cacheFirst(e, null, OCR_CACHE); return; }
 
   // Остальное: кэш → сеть
   e.respondWith(

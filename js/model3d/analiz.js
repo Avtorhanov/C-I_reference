@@ -20,7 +20,7 @@
  * Файл: js/model3d/analiz.js (обычный скрипт: window.Model3D). */
 (function () {
   'use strict';
-  const KEY = 'toir-3d-modeli', VERSION = 3;   // 3 — 17.12: оглавление не источник, демпфирование диапазоном, подписи без мусора каталога
+  const KEY = 'toir-3d-modeli', VERSION = 4;   // Разбор таблиц, английских единиц и обновлений OCR
   const BUILTIN = [{ id: 'rosemount-3051cd', name: 'Rosemount 3051CD', device: 'Rosemount 3051', kind: 'Датчик разности давлений', template: 'pdt-koplanarnyj', builtin: true }];
   const W = '[a-zа-яё0-9_]';   // буква слова (без \w: у кириллицы \w не работает)
 
@@ -51,6 +51,7 @@
   }];
   // приборы, для которых шаблона формы пока нет: узнаём, чтобы не подсунуть чужую модель
   const OTHER = [
+    ['вибростенд', /вибростенд|тик\s*[-–]\s*вв|vibration\s+calibrator/gi],
     ['позиционер', new RegExp(`позиционер|positioner|fieldvue|dvc\\s?6\\d{3}`, 'gi')],
     ['уровнемер', new RegExp(`уровнемер|level\\s+transmitter|радарн${W}*\\s+(?:уровнемер|преобразовател)|волноводн|guided\\s+wave|преобразовател${W}*\\s+уровня`, 'gi')],
     ['сигнализатор уровня', new RegExp(`сигнализатор${W}*\\s+уровня|level\\s+switch|вибрационн${W}*\\s+сигнализатор`, 'gi')],
@@ -118,6 +119,11 @@
     };
     const all = TEMPLATES.map(t => Object.assign({ t, kind: t.kind }, score(t.sure, t.hint)))
       .concat(OTHER.map(([kind, re]) => Object.assign({ t: null, kind }, score(re)))).sort((a, b) => b.s - a.s);
+    // Явное исполнение на карточке важнее общего заголовка многомодельного каталога.
+    const code = title.match(/\b3051\s?(cd|tg|ta)(?=\d|\b|_)/i);
+    if (code && ['datchik-davleniya', 'pdt-koplanarnyj'].includes(all[0].t?.id)) {
+      return { best: all.find(x => x.t?.id === (code[1] === 'cd' ? 'pdt-koplanarnyj' : 'datchik-davleniya')), all };
+    }
     const best = all[0];
     // признак должен быть в названии, на первых страницах или хотя бы дважды в тексте
     if (!best || best.s < 8 || !(best.n || best.h >= 1 || best.b >= 2) || (!best.t && !best.n && !best.h)) return { best: null, all };
@@ -126,9 +132,11 @@
 
   // какой шаблон подходит к документу; force — вид, выбранный вручную. ok — модель можно строить.
   const cache = new Map();
+  // OCR добавляет страницы по одной. Дата добавления PDF при этом остаётся прежней.
+  const revision = d => JSON.stringify([d.name, d.device, d.changed || d.added, d.ocrAt, d.ocr?.map(x => x?.length)]);
   function analyze(doc, force) {
     if (!doc || doc.kind === 'note') return null;
-    const key = doc.id + '|' + (doc.changed || doc.added || 0) + '|' + (doc.ocrAt ? 1 : 0) + '|' + (force || '');
+    const key = doc.id + '|' + revision(doc) + '|' + (force || '');
     if (cache.has(key)) return cache.get(key);
     const pages = pagesOf(doc), text = low(doc.name + ' ' + (doc.device || '') + '\n' + pages.join('\n'));
     const noText = text.replace(/\s+/g, '').length < 40;
@@ -144,6 +152,7 @@
     else {
       const found = EXTRACT[t.id](doc, pages, text);
       found.cons = Object.assign(CONS[t.id] ? CONS[t.id](doc, pages, text) : {}, makerModel(doc, pages));
+      if (found.cdRanges || /without display\s+with lcd display/i.test(text)) delete found.cons.ind;
       found.parts = docParts(doc, pages);
       found.picPages = picPages(pages, found.parts);
       res = { ok: true, doc, template: t.id, kind: t.kind, found, manual: !!force, why: '' };
@@ -266,7 +275,9 @@
     [...byPage].filter(([p, q]) => q.n >= 3 || (q.u >= 4 && /(?:рисун[а-яё]*|рис\.)\s*\d/i.test(pages[p - 1] || '')))
       .sort((a, b) => (b[1].f - a[1].f) || (b[1].n + b[1].u - a[1].n - a[1].u)).slice(0, 2).forEach(([p]) => add(p - 1));
     const v = pages.findIndex(pg => /(?:рисун[а-яё]*|рис\.)\s*\d+\s*[–—-]?\s*(?:внешний|общий)\s+вид|внешний\s+вид\s+(?:прибора|газоанализатора|расходомера|датчика)/i.test(pg));
-    add(v); add(0);
+    add(v);
+    add(pages.findIndex(pg => /3051C Coplanar Flange Dimensional Drawing/i.test(pg)));
+    add(0);
     return out;
   }
 
@@ -446,7 +457,26 @@
   const EXTRACT = { 'pdt-koplanarnyj': (d, p, t) => extract(d, p, t), 'datchik-davleniya': (d, p, t) => extract(d, p, t), 'rashodomer-uz': extractUz, 'rashodomer-vihr': extractVihr, 'rashodomer-termo': extractTermo, 'gazoanalizator': extractGaz };
 
   // числа из текста документа со страницами — датчики давления и разности давлений
-  const NOTURL = /атмосферн|перегрузк|статическ|разрушающ|минус\s+\d|в\s+линии|line\s+pressure|%\s*(?:от\s+)?(?:впи|url)|погрешн|влияни/i;   // это не верхний предел измерений («±0,05 % ВПИ / 1000 фунтов… для давления в линии»)
+  const NOTURL = /атмосферн|перегрузк|статическ|разрушающ|минус\s+\d|в\s+линии|line\s+pressure|%\s*(?:(?:от|of)\s+)?(?:впи|url)|\burl\s*\/|accuracy|static pressure|погрешн|влияни/i;   // это не верхний предел измерений («±0,05 % ВПИ / 1000 фунтов… для давления в линии»)
+  // PDF.js может разбить inH₂O на три строки. Читаем только таблицу с известным
+  // порядком колонок. Для каждой строки проверяем пару URL и LRL именно для CD.
+  function cdRanges(doc, pages) {
+    for (const [i, pg] of pages.entries()) {
+      const t = pg.replace(/inH\s*[₂2]\s*O/gi, 'inH2O').replace(/\s+/g, ' ');
+      const head = t.match(/Minimum Span.{0,140}?Upper\s*\(URL\).{0,55}?3051CD Differential/i);
+      if (!head) continue;
+      const table = t.slice(head.index + head[0].length).split(/Table\s+\d+\./i)[0];
+      const row = /(?:^|\s)([0-5])\s+(\d+(?:[.,]\d+)?)\s*(inH2O|psi)\s*(?:\([^)]{1,22}\)\s*)?(\d+(?:[.,]\d+)?)\s*\3\s*(?:\([^)]{1,22}\)\s*)?[−–-]\s*(\d+(?:[.,]\d+)?)\s*\3\b/gi;
+      const ranges = [];
+      for (const m of table.matchAll(row)) {
+        const min = num(m[2]), max = num(m[4]), code = m[1];
+        if (min > 0 && max > min && max === num(m[5]) && !ranges.some(x => x.code === code))
+          ranges.push({ code, min, max, unit: m[3], src: pageTag(doc, i) + ', 3051CD, Range ' + code });
+      }
+      if (ranges.length > 1) return ranges;
+    }
+  }
+
   function extract(doc, pages) {
     const f = {};
     // верхний предел измерений: «ВПИ», «верхний предел», «диапазон измерений … 0 … 250 кПа», URL
@@ -457,12 +487,28 @@
       const v = num(r.m[1]), u = UNITS[r.m[2].toLowerCase().replace(/\s/g, ' ').replace('см2', 'см2')] || UNITS[r.m[2].toLowerCase()];
       if (v > 0 && v < 1e6) f.url = { v, unit: u ? u[0] : r.m[2], src: `${pageTag(doc, r.i)}: «${r.line}»` };
     }
+    f.cdRanges = cdRanges(doc, pages);
+    if (f.cdRanges) delete f.url; // разные исполнения, ни одно не выбрано
     // питание: «10,5 … 42,4 В», «от 12 до 36 В»
-    r = findLine(pages, /питани|supply|напряжени[a-zа-яё0-9_]*\s+(питан|источник)/i, /(\d{1,2}[.,]?\d?)\s*(?:В\s*)?(?:…|\.\.\.|–|—|-|до)\s*(\d{2}[.,]?\d?)\s*(?:В|V|в(?![а-яё]))/, null, 4);
+    r = findLine(pages, /питани|supply|напряжени[a-zа-яё0-9_]*\s+(питан|источник)/i, /(\d{1,2}[.,]?\d?)\s*(?:[ВV]\s*)?(?:…|\.\.\.|–|—|-|до|to)\s*(\d{2}[.,]?\d?)\s*(?:В(?![а-яё])|V(?:\s*dc)?\b)/i, null, 4);
     if (r) { const a = num(r.m[1]), b = num(r.m[2]); if (a >= 5 && a < b && b <= 60) f.supply = { min: a, max: b, src: `${pageTag(doc, r.i)}: «${r.line}»` }; }
     // сопротивление нагрузки: «Rmax = 43,5 × (U − 10,5)»
-    r = findLine(pages, /[rр]\s*(max|макс|н)|сопротивлени[a-zа-яё0-9_]*\s+нагрузк|load/i, /(\d{2,3}[.,]\d+)\s*[×x*·]\s*\(\s*[UVН][a-zа-яё0-9_]*\s*[−–-]\s*(\d{1,2}[.,]?\d*)\s*\)/);
-    if (r) f.rload = { k: num(r.m[1]), min: num(r.m[2]), src: `${pageTag(doc, r.i)}: «${r.line}»` };
+    r = findLine(pages, /[rр]\s*(max|макс|н)|сопротивлени[a-zа-яё0-9_]*\s+нагрузк|load|loop resistance/i, /(\d{2,3}[.,]\d+)\s*[×x*·]?\s*\(\s*(?:[UVН][a-zа-яё0-9_]*|power supply voltage)\s*[−–-]\s*(\d{1,2}[.,]?\d*)\s*\)/i);
+    if (r && f.supply && num(r.m[2]) === f.supply.min) f.rload = { k: num(r.m[1]), min: num(r.m[2]), src: `${pageTag(doc, r.i)}: «${r.line}»` };
+    r = findLine(pages, /minimum of|loop resistance of|at least/i, /(\d{2,4})\s*(?:Ω|ohms?)/i);
+    if (r && /communicat|hart/i.test(pages[r.i]) && /minimum of|loop resistance of|at least/i.test(r.line) && num(r.m[1]) > 0)
+      f.hart = { v: num(r.m[1]), src: src(doc, r) };
+    // Для таблиц с рабочим диапазоном тока берём только колонки Fail High / Fail Low.
+    for (const [i, pg] of pages.entries()) {
+      const table = pg.match(/Fail High\s+Fail Low\s+A\s+[^\n]{0,65}?(2[1-3](?:[.,]\d+)?)\s*mA[^\n]{0,18}?(3[.,]\d+)\s*mA/i);
+      const pair = pg.match(/below\s+(3[.,]\d+)\s*mA\s+or\s+(?:to|above)\s+(2[1-3](?:[.,]\d+)?)\s*mA/i);
+      const match = table || pair;
+      if (!match) continue;
+      f.alarm = { lo: num(match[table ? 2 : 1]), hi: num(match[table ? 1 : 2]),
+        namur: /NAMUR[^\n]{0,40}\s+Output Code\s+Linear Output\s*$/i.test(pg.slice(0, match.index)),
+        src: pageTag(doc, i) + ': «' + match[0].replace(/\s+/g, ' ') + '»' };
+      break;
+    }
     // аварийный сигнал: пара токов ниже 4 и выше 20 мА рядом со словами «авар», «alarm», «отказ», NAMUR
     const alarmKey = /авари|alarm|отказ|namur|fail|сигнализац[a-zа-яё0-9_]+\s+неисправ/i;
     for (let i = 0; i < pages.length && !f.alarm; i++) {
@@ -471,13 +517,14 @@
         if (!alarmKey.test(lines[k])) continue;
         // таблица «Уровень аварии: низкий ≤ 3,6 мА, высокий ≥ 23 мА» — числа в следующих непустых строках
         const ln = lines.slice(k, k + 12).filter(l => l.trim()).slice(0, 6).join(' ');
+        if (/linear output|fail high|fail low/i.test(ln) || !/(?:мА|mA)/i.test(ln)) continue;
         const ns = (ln.match(/\d{1,2}[.,]\d{1,2}|[≥≤>]\s*\d{2}(?=\s*мА)/g) || []).map(x => num(x.replace(/[≥≤>]/, '')));
         const lo = ns.find(x => x >= 3.4 && x <= 3.95), hi = ns.find(x => x >= 20.6 && x <= 23.5);
         if (lo && hi) f.alarm = { lo, hi, namur: /namur/i.test(ln) || (lo === 3.6 && hi === 22.5), src: `${pageTag(doc, i)}: «${ln.replace(/\s+/g, ' ').trim().slice(0, 140)}»` };
       }
     }
     // демпфирование: «0 … 60 с»
-    r = findLine(pages, /демпфир|damping|постоянн[a-zа-яё0-9_]+\s+времени/i, /(\d{1,2}[.,]?\d*)\s*(?:с\s*)?(?:…|\.\.\.|–|—|-|до)\s*(\d{1,3}[.,]?\d*)\s*(?:с(?![а-яё])|сек|s\b)/i);
+    r = findLine(pages, /демпфир|damping|постоянн[a-zа-яё0-9_]+\s+времени/i, /(\d{1,2}[.,]?\d*)\s*(?:с\s*)?(?:…|\.\.\.|–|—|-|до|to)\s*(\d{1,3}[.,]?\d*)\s*(?:с(?![а-яё])|сек|s(?:econds?)?\b)/i);
     if (r) { const a = num(r.m[1]), b = num(r.m[2]); if (a >= 0 && b > a && b <= 200) f.damping = { min: a, max: b, src: `${pageTag(doc, r.i)}: «${r.line}»` }; }
     // «Значение времени выбирается из ряда: 0,045; 0,5; … 40с» — рядом (на той же или прошлой странице) демпфирование / усреднение
     if (!f.damping) for (let i = 0; i < pages.length && !f.damping; i++) {
@@ -496,12 +543,25 @@
     r = findLine(pages, /кабел|conduit|электрическ[a-zа-яё0-9_]+\s+(ввод|подключ)|cable/i, thread); if (r) f.elec = { v: r.m[1].replace(/\s/g, ''), src: `${pageTag(doc, r.i)}` };
     // межосевое расстояние входов
     r = findLine(pages, /межосев|между\s+осями|center\s*-?\s*to\s*-?\s*center/i, /(\d{2,3}(?:[.,]\d)?)\s*мм/); if (r) { const v = num(r.m[1]); if (v >= 30 && v <= 90) f.A = { v, src: `${pageTag(doc, r.i)}` }; }
+    if (f.cdRanges) { delete f.elec; delete f.conn; } // в перечне опций несколько резьб
+    // Размер с чертежа базового фланца. Не брать ряд вариантов поворота адаптеров.
+    for (const [i, pg] of pages.entries()) {
+      if (!/3051C Coplanar Flange Dimensional Drawing/i.test(pg)) continue;
+      const t = pg.replace(/¼/g, '1/4').replace(/½/g, '1/2').replace(/\s+/g, ' ');
+      const centers = t.match(/IEC 61518\s+([\d.]+)\s*\((\d+)\)\s*(?:±[\d.]+ in\.\s*)?Connection Centers/i);
+      if (centers && Math.abs(num(centers[1]) * 25.4 - num(centers[2])) < 0.5 && num(centers[2]) >= 30 && num(centers[2]) <= 90)
+        f.A = { v: num(centers[2]), src: pageTag(doc, i) + ', IEC 61518, без адаптеров' };
+      for (const [key, re] of [['conn', /(\d\s*\/\s*\d[–-]\d+ NPT) on Coplanar Flange/i], ['elec', /(\d\s*\/\s*\d[–-]\d+ NPT) Conduit Connection/i]]) {
+        const match = t.match(re);
+        if (match) f[key] = { v: match[1].replace(/\s*\/\s*/, '/'), src: pageTag(doc, i) + ', чертёж 3051C, базовый вариант' };
+      }
+    }
     // первичный элемент расходомера: Annubar, стабилизирующая диафрагма или обычная
     const all = pages.join('\n');
     // какой упоминается чаще (в каталоге бывают все три — тогда выбирайте во вкладке «Размеры»)
     const pes = [[0, /(?<!стабилизирующ[a-zа-яё]{0,4}\s)диафрагм|сужающ[a-zа-яё]+\s+устройств/gi], [1, /стабилизирующ[a-zа-яё]+\s+(?:измерительн[a-zа-яё]+\s+)?диафрагм|405C/gi], [2, /annubar|аннубар|осредняющ[a-zа-яё]+\s+напорн/gi]]
       .map(([v, re]) => [v, (all.match(re) || []).length, re]).sort((a, b) => b[1] - a[1]);
-    if (pes[0][1] > 0) { const q = findPage(pages, new RegExp(pes[0][2].source, 'i')); f.pe = { v: pes[0][0], n: pes[0][1], src: q ? src(doc, q) : pageTag(doc, 0) }; }
+    if (!f.cdRanges && pes[0][1] > 0) { const q = findPage(pages, new RegExp(pes[0][2].source, 'i')); f.pe = { v: pes[0][0], n: pes[0][1], src: q ? src(doc, q) : pageTag(doc, 0) }; }
     return f;
   }
 
@@ -517,6 +577,7 @@
     if (!a || !a.found) return [];
     const f = a.found, out = [];
     if (a.template === 'pdt-koplanarnyj' || a.template === 'datchik-davleniya') {
+      if (f.cdRanges) out.push('3051CD · диапазонов на выбор ' + f.cdRanges.length);
       if (f.pe && a.template === 'pdt-koplanarnyj') out.push(`первичный элемент: ${PE[f.pe.v]}`);
       if (f.url) out.push(`ВПИ ${fmt(f.url.v)} ${f.url.unit}`);
       if (f.minSpan) out.push(`мин. шкала ${fmt(f.minSpan.v)} ${f.url.unit}`);
@@ -524,8 +585,8 @@
       if (f.rload) out.push(`Rmax = ${fmt(f.rload.k)} × (U − ${fmt(f.rload.min)})`);
       if (f.alarm) out.push(`авария ${fmt(f.alarm.lo, 2)} / ${fmt(f.alarm.hi, 2)} мА`);
       if (f.damping) out.push(`демпфирование ${fmt(f.damping.min)}–${fmt(f.damping.max)} с`);
-      if (f.conn) out.push(`присоединение ${f.conn.v}`);
-      if (f.elec) out.push(`кабельный ввод ${f.elec.v}`);
+      if (f.conn && a.template === 'pdt-koplanarnyj') out.push(`присоединение ${f.conn.v}`);
+      if (f.elec && a.template === 'pdt-koplanarnyj') out.push(`кабельный ввод ${f.elec.v}`);
       if (f.A && a.template === 'pdt-koplanarnyj') out.push(`межосевое ${fmt(f.A.v)} мм`);
     } else if (a.template === 'rashodomer-uz') {
       if (f.principle) out.push('принцип: время прохождения');
@@ -555,14 +616,20 @@
 
   // описание прибора для 3d.html — в том же виде, что js/model3d/pribory/*.json
   const NV = 'не проверено — в тексте документа не найдено';
-  function buildModel(a) {
+  function buildModel(a, rangeCode) {
     // название модели: прибор из справочника, иначе изготовитель и модель из документа («Dräger Polytron 8310»), иначе имя файла
-    const f = a.found, mk = f.cons && f.cons.maker && f.cons.maker.v, md = f.cons && f.cons.model && f.cons.model.v;
+    const f = { ...a.found };
+    const range = a.template === 'pdt-koplanarnyj' && f.cdRanges?.find(r => r.code === rangeCode);
+    if (range) {
+      f.url = { v: range.max, unit: range.unit, src: range.src };
+      f.minSpan = { v: range.min, src: range.src };
+    }
+    const mk = f.cons && f.cons.maker && f.cons.maker.v, md = f.cons && f.cons.model && f.cons.model.v;
     const d = a.doc, f0 = (d.device || '').trim(), fromName = f.cons && f.cons.model && f.cons.model.src === 'название документа';
     const name = f0 || (mk && md && fromName ? (low(md).includes(low(mk)) ? md : mk + ' ' + md) : d.name.trim());
     const base = {
       id: 'u-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), v: VERSION,
-      name, device: d.device || d.name, maker: (f.cons && f.cons.maker && f.cons.maker.v) || '', template: a.template, card: '', doc: d.name, docId: d.id, created: Date.now(), user: true, manual: !!a.manual,
+      name: range ? 'Rosemount 3051CD · ' + range.code : name, revision: revision(d), rangeCode: range?.code, device: d.device || d.name, maker: (f.cons && f.cons.maker && f.cons.maker.v) || '', template: a.template, card: '', doc: d.name, docId: d.id, created: Date.now(), user: true, manual: !!a.manual,
       about: `Создано в справочнике по документу «${d.name}»${a.manual ? ' (вид прибора выбран вручную)' : ''}. Конструкция и числа — из текста документа со страницами (найдены автоматически — сверьте с документом); чего в тексте нет, помечено «не проверено». Размеры — шаблона, пока не введены вами.`,
       values: {}, faults: {}, docParts: f.parts || [], picPages: f.picPages || []
     };
@@ -630,6 +697,7 @@
     const ref = f.supply ? f.supply.src.split(':')[0] : 'не проверено';
     const alarmSets = f.alarm ? { doc: { name: f.alarm.namur ? 'NAMUR' : 'Из документа', lo: f.alarm.lo, hi: f.alarm.hi } } : { namur: { name: 'NAMUR NE 43', lo: 3.6, hi: 21 } };
     if (!gauge) {
+      if (range) base.values.model = { v: '3051CD', src: range.src };
       if (f.A) base.values.A = { v: f.A.v, src: f.A.src };
       if (f.conn) base.values.conn = { v: f.conn.v, src: f.conn.src };
       if (f.elec) base.values.elec = { v: f.elec.v, src: f.elec.src };
@@ -646,7 +714,7 @@
         transfer: { v: 'lin', src: gauge ? 'характеристика линейная — для датчика давления обычно; корень — для расхода' : 'линейная или корень — выбираете вы' },
         damping: f.damping ? { v: Math.min(Math.max(f.damping.min, 0.5), f.damping.max), min: f.damping.min, max: f.damping.max, src: f.damping.src } : { v: 0.5, min: 0, max: 60, src: 'демпфирование 0,5 с — ' + NVt },
         alarm: { src: f.alarm ? f.alarm.src : 'уровни NAMUR NE 43 — ' + NVt, sets: alarmSets, set: Object.keys(alarmSets)[0], level: 'hi' },
-        supply: { min: sup.min, max: sup.max, k, ref, hartMin: 250, src: `${f.supply ? 'питание ' + f.supply.src : 'питание 12–36 В — ' + NVt}; ${f.rload ? 'Rmax — ' + f.rload.src : 'Rmax = (U − Umin) / 23 мА — не проверено'}; для HART не менее 250 Ом — не проверено` },
+        supply: { min: sup.min, max: sup.max, k, ref, hartMin: f.hart?.v ?? 250, hartSrc: f.hart?.src, src: `${f.supply ? 'питание ' + f.supply.src : 'питание 12–36 В — ' + NVt}; ${f.rload ? 'Rmax — ' + f.rload.src : 'Rmax = (U − Umin) / 23 мА — не проверено'}; для HART не менее ${f.hart ? f.hart.v + ' Ом — ' + f.hart.src : '250 Ом — не проверено'}` },
         saturation: { src: 'уровни насыщения — не проверено' },
         static: { src: gauge ? 'давление «−» — атмосфера (датчик избыточного давления); у абсолютного — вакуум' : 'предел статического давления — не проверено' }
       }
@@ -655,11 +723,13 @@
   // модель, созданная прежней версией разбора, пересобирается по документу: id, выбор вида вручную и введённое пользователем
   // (localStorage toir-3d-<id>) остаются
   function upgrade(m, doc) {
-    if (!m || !doc || (m.v || 1) >= VERSION) return null;
+    if (!m || !doc || m.v > VERSION || (m.v === VERSION && m.revision === revision(doc))) return null;
     const manual = m.manual || /выбран вручную/.test(m.about || '');
     const a = analyze(doc, manual ? m.template : undefined);
     if (!a || !a.ok) return null;
-    const n = buildModel(a); n.id = m.id; n.created = m.created || n.created;
+    // Смена вида не должна молча переносить размеры одного шаблона на другой.
+    if (a.template !== m.template || (m.rangeCode && !a.found.cdRanges?.some(r => r.code === m.rangeCode))) return null;
+    const n = buildModel(a, m.rangeCode); n.id = m.id; n.created = m.created || n.created;
     return n;
   }
 

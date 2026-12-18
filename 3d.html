@@ -16,7 +16,7 @@
 body{min-height:100dvh;display:flex;flex-direction:column}
 .top3{position:relative}
 .top3 a.ico{color:var(--ink)}
-.stage{position:relative;height:min(52dvh,520px);min-height:300px;background:radial-gradient(120% 90% at 50% 35%,#13233a 0%,var(--bg) 75%);touch-action:none;overflow:hidden;transition:height .25s var(--ease)}
+.stage{position:relative;height:min(52dvh,520px);min-height:300px;background:radial-gradient(120% 90% at 50% 35%,#13233a 0%,var(--bg) 75%);overflow:hidden}
 :root[data-theme=light] .stage{background:radial-gradient(120% 90% at 50% 35%,#ffffff 0%,#dbe5f0 80%)}
 /* на весь экран: модель поверх всего, кнопки вида и ток остаются */
 body.fs{overflow:hidden}
@@ -114,6 +114,47 @@ select.num{appearance:none;-webkit-appearance:none;padding-right:26px;text-overf
 .pane .seg button{font-size:13.5px;line-height:1.2}
 .wide{width:100%}
 .mt{margin-top:12px}
+/* Панели внутри WebGL-окна остаются доступны и в системном полноэкранном режиме. */
+.bar-t,.grid2>*{min-width:0}
+.lbl3d{max-width:70%;overflow:hidden;text-overflow:ellipsis}
+.prin-cap .pt{min-width:0;overflow-wrap:anywhere}
+.prin-cap .pbody{max-height:min(20dvh,155px);overflow:auto;touch-action:pan-y}
+.prin-cap .ph{gap:4px}
+.prin-cap .inspect{min-height:38px;padding:0 10px;color:var(--acc2);font-size:13px}
+#slice,#liveControl{position:absolute;z-index:2;left:8px;right:8px;display:flex;align-items:center;gap:10px;padding:0 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--glass);font-size:12px;color:var(--lbl);backdrop-filter:blur(8px)}
+#slice{top:54px}
+#slice input,#liveControl input{min-width:0;flex:1}
+#slice output,#liveControl span{font:600 12px var(--mono);color:var(--acc2);white-space:nowrap}
+#liveControl{display:none;bottom:calc(6px + var(--safe-b));height:44px}
+body.fs #liveControl{display:flex}
+body.fs #slice{top:calc(54px + var(--safe-t))}
+body.fs .stage .readout,body.fs .stage .prin-btn,body.fs .stage .chart3d{bottom:calc(56px + var(--safe-b))!important}
+.stage .chart3d{max-width:48%}
+#partSelect,#points{margin-bottom:10px}
+#points button{padding:0 3px;min-height:36px;font:600 13px var(--mono)}
+#dp{display:block}
+#liveControl span{max-width:48%;overflow:hidden;text-overflow:ellipsis}
+body.fs .stage{touch-action:auto}
+.stage .prin-cap{touch-action:pan-y}
+#partBox .tag,.dim3 .tag,.src{overflow-wrap:anywhere;white-space:normal}
+#sceneError{position:absolute;inset:30% 6% auto;z-index:4;padding:16px;background:var(--deep);border:1px solid var(--line);border-radius:var(--r)}
+@media(max-width:370px){
+  .readout{max-width:44%;padding:7px}.readout .ma{font-size:20px;white-space:nowrap}
+  .prin-btn{font-size:12px;padding:0 8px}.vtools button{padding:0 5px}
+  .tabs3 button{padding:0 4px;font-size:12px}.prin-cap{padding:6px}
+}
+@media(max-height:500px){
+  .prin-cap .pbody{max-height:54px}.prin-cap .plv{font-size:11px}
+  .prin-cap{padding:4px 8px}.readout .ma{font-size:19px}
+  .stage .chart3d{width:128px!important;height:76px!important}
+}
+@media(min-width:1000px) and (min-height:560px){
+  body:not(.fs){display:grid;grid-template-columns:minmax(0,1.55fr) minmax(390px,1fr);grid-template-rows:auto auto 1fr;height:100dvh}
+  .top3{grid-column:1/-1}
+  body:not(.fs) .stage,body:not(.fs) .stage.prin-on{grid-row:2/4;height:100%;border-right:1px solid var(--line)}
+  body:not(.fs) .tabs3,body:not(.fs) .pane{grid-column:2}
+  body:not(.fs) .pane{min-height:0;overflow:auto}
+}
 </style>
 </head>
 <body>
@@ -134,6 +175,9 @@ select.num{appearance:none;-webkit-appearance:none;padding-right:26px;text-overf
     <button type="button" class="sq" data-v="reset" aria-label="Вид по умолчанию"><svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4 4.5v4h4"/></svg></button>
     <button type="button" class="sq" data-v="full" aria-pressed="false" aria-label="На весь экран"><svg class="i-fs" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><svg class="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   </div>
+  <label id="slice" hidden>Сечение<input type="range" min="-95" max="100" step="1" value="0" aria-label="Сдвинуть секущую плоскость"><output>0 %</output></label>
+  <div id="sceneError" role="alert" hidden></div>
+  <div id="liveControl"></div>
   <div class="readout" id="readout"><div class="ma" id="roI">—</div><div class="sub" id="roS"></div></div>
 </div>
 
@@ -148,6 +192,11 @@ select.num{appearance:none;-webkit-appearance:none;padding-right:26px;text-overf
   <section id="tab-work">
    <div id="workDP">
     <div class="f"><label for="dp">Перепад на сужающем устройстве <span id="dpV"></span></label><input type="range" id="dp" min="0" step="0.1"></div>
+    <div id="points" class="seg" role="group" aria-label="Контрольные точки входной шкалы">
+      <button type="button" data-pct="0">0 %</button><button type="button" data-pct="25">25 %</button>
+      <button type="button" data-pct="50">50 %</button><button type="button" data-pct="75">75 %</button>
+      <button type="button" data-pct="100">100 %</button>
+    </div>
     <div class="kv">
       <div><small>На датчике</small><b id="kSensed">—</b></div>
       <div><small>% шкалы</small><b id="kPct">—</b></div>
@@ -191,10 +240,12 @@ select.num{appearance:none;-webkit-appearance:none;padding-right:26px;text-overf
   <section id="tab-dims" hidden>
     <p class="src lead" id="dimsAbout"></p>
     <div id="dimList"></div>
-    <div class="row mt"><button type="button" id="dimsReset" class="wide">Вернуть размеры шаблона</button></div>
+    <div class="row mt"><button type="button" id="dimsReset" class="wide">Вернуть исходные значения</button></div>
   </section>
 
   <section id="tab-part" hidden>
+    <label class="lab" for="partSelect">Узлы модели</label>
+    <select class="num" id="partSelect"></select>
     <div id="partBox"><p class="empty">Коснитесь детали на модели или подписи.</p></div>
   </section>
 </main>

@@ -61,7 +61,7 @@ export function createSim(dev) {
       if (I > Imax) { I = Imax; limited = true; notes.push(`Сопротивление ${fmt(st.R)} Ом больше допустимого ${fmt(Math.max(0, Rmax))} Ом (Rmax = ${fmt(sup.k, 1)} × (U − ${fmt(sup.min, 1)}), ${ref}): ток упирается в ${fmt(Imax, 2)} мА.`); }
     }
     if (st.U > sup.max) notes.push(`Питание выше ${fmt(sup.max, 1)} В — за пределом документа (${ref}).`);
-    if (st.R < sup.hartMin && state !== 'open') notes.push(`Для связи HART нужно не меньше ${sup.hartMin} Ом в контуре (${ref}).`);
+    if (st.R < sup.hartMin && state !== 'open') notes.push(`Для связи HART нужно не меньше ${sup.hartMin} Ом в контуре (${sup.hartSrc || (dev.user ? "не проверено" : ref)}).`);
 
     return { pH, pL, sensed, pv, pct: frac * 100, I, state, limited, Rmax, notes, defl: Math.max(-1, Math.min(1, sensed / s.url.v)) };
   }
@@ -74,6 +74,7 @@ export function createSim(dev) {
 export function checkRange(dev, lrv, urv) {
   const s = dev.signal, w = [];
   if (urv > s.url.v || lrv > s.url.v) w.push(`Выше ВПИ датчика ${fmt(s.url.v, 2)} ${s.unit} (${s.url.src}).`);
+  if (dev.rangeCode && Math.min(lrv, urv) < -s.url.v) w.push(`Ниже нижнего предела сенсора −${s.url.v} ${s.unit}.`);
   if (Math.abs(urv - lrv) < s.minSpan.v) w.push(`Шкала меньше минимальной ${fmt(s.minSpan.v, 2)} ${s.unit} (${s.minSpan.src}).`);
   if (urv < lrv) w.push('Верхний предел меньше нижнего — характеристика убывающая (20 мА при меньшем перепаде).');
   return w;
