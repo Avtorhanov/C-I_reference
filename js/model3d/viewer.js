@@ -477,6 +477,10 @@ export function createViewer({ canvas, labels }) {
         if (sim === 'plugH' || sim === 'plugL') g.visible = false;
         if (sim === 'glow' && !heatRec) heatRec = rec;
         if (sim === 'vprobe') probeRec = rec;   // сенсор вихрей: вспышка на каждый вихрь (как у старого формата)
+        // ИК-луч: путь — в подвижной части детали (оси детали → мир)
+        if (sim === 'ray' && mv.path) rays.push({ rec, pts: mv.path.map(a => vec(a, inst.P).applyMatrix4(inst.M)), t: 0 });
+        // облако газа экземпляра (координаты шаблона, как cloud у деталей старого формата) — у первой части экземпляра
+        if (inst.def.cloud && !gas) makeGas(inst.def.cloud, sc, rec);
       }
     }
   }

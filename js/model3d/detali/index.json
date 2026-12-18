@@ -20,6 +20,10 @@
     { "id": "protochnaya-chast", "gen": "protochnaya-chast" },
     { "id": "telo-obtekaniya", "gen": "telo-obtekaniya" },
     { "id": "sensor-vihrej", "gen": "sensor-vihrej" },
-    { "id": "stojka", "gen": "stojka" }
+    { "id": "stojka", "gen": "stojka" },
+    { "id": "korpus-gazoanalizatora", "gen": "korpus-gazoanalizatora" },
+    { "id": "izmeritelnyj-modul", "gen": "izmeritelnyj-modul" },
+    { "id": "kolpak-sensora", "gen": "kolpak-sensora" },
+    { "id": "kronshtejn", "gen": "kronshtejn" }
   ]
 }
