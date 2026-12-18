@@ -1,0 +1,19 @@
+{
+  "about": "Реестр библиотеки деталей 3D. Деталь: <id>.json (описание, порты, части, подвижные части) + <gen>.js (геометрия по параметрам). Лицензии и источники — LICENSES.md.",
+  "detali": [
+    { "id": "flanec-koplanarnyj", "gen": "flanec-koplanarnyj" },
+    { "id": "sensornyj-modul", "gen": "sensornyj-modul" },
+    { "id": "korpus-elektroniki", "gen": "korpus-elektroniki" },
+    { "id": "korpus-cilindricheskij", "gen": "korpus-cilindricheskij" },
+    { "id": "indikator", "gen": "indikator" },
+    { "id": "kabelnyj-vvod", "gen": "kabelnyj-vvod" },
+    { "id": "blok-3v", "gen": "klapannyj-blok" },
+    { "id": "blok-5v", "gen": "klapannyj-blok" },
+    { "id": "impulsnaya-trubka", "gen": "impulsnaya-trubka" },
+    { "id": "shtucer", "gen": "shtucer" },
+    { "id": "suzhayushchee-ustrojstvo", "gen": "suzhayushchee-ustrojstvo" },
+    { "id": "truba-s-flancami", "gen": "truba-s-flancami" },
+    { "id": "tablichka", "gen": "tablichka" },
+    { "id": "ventil-igolchatyj", "gen": "ventil-igolchatyj" }
+  ]
+}

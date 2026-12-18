@@ -25,8 +25,10 @@
  * toir-v16: 3D — «Принцип работы» у всех шаблонов, единый вид (токены), разбор документа проверен на 8 руководствах.
  * toir-v17: pdf.js 3.11.174 (js/pdfjs/) и шрифты IBM Plex (fonts/) в приложении — без cdnjs и Google Fonts.
  * toir-v18: диапазоны 3051CD из таблиц, изоляция узлов, подвижный разрез и управление сигналом во весь экран.
+ * toir-v19: библиотека деталей 3D (js/model3d/detali.js, detali/), перепадчик и датчик давления из деталей по портам;
+ *           освещение окружения, физические материалы, тень и контур (js/vendor/three/jsm).
  */
-var VERSION = 'toir-v18';
+var VERSION = 'toir-v19';
 var OCR_CACHE = 'toir-ocr-1';   // модели — в своём кэше: при обновлении приложения 40 МБ не скачиваются заново
 var SHELL = [
   './',
@@ -68,6 +70,47 @@ var SHELL = [
   'js/model3d/pribory/rosemount-3051cd.json',
   'js/vendor/three/three.module.min.js',
   'js/vendor/three/OrbitControls.js',
+  'js/model3d/detali.js',
+  'js/model3d/detali/index.json',
+  'js/model3d/detali/flanec-koplanarnyj.json',
+  'js/model3d/detali/flanec-koplanarnyj.js',
+  'js/model3d/detali/sensornyj-modul.json',
+  'js/model3d/detali/sensornyj-modul.js',
+  'js/model3d/detali/korpus-elektroniki.json',
+  'js/model3d/detali/korpus-elektroniki.js',
+  'js/model3d/detali/korpus-cilindricheskij.json',
+  'js/model3d/detali/korpus-cilindricheskij.js',
+  'js/model3d/detali/indikator.json',
+  'js/model3d/detali/indikator.js',
+  'js/model3d/detali/kabelnyj-vvod.json',
+  'js/model3d/detali/kabelnyj-vvod.js',
+  'js/model3d/detali/blok-3v.json',
+  'js/model3d/detali/klapannyj-blok.js',
+  'js/model3d/detali/blok-5v.json',
+  'js/model3d/detali/impulsnaya-trubka.json',
+  'js/model3d/detali/impulsnaya-trubka.js',
+  'js/model3d/detali/shtucer.json',
+  'js/model3d/detali/shtucer.js',
+  'js/model3d/detali/suzhayushchee-ustrojstvo.json',
+  'js/model3d/detali/suzhayushchee-ustrojstvo.js',
+  'js/model3d/detali/truba-s-flancami.json',
+  'js/model3d/detali/truba-s-flancami.js',
+  'js/model3d/detali/tablichka.json',
+  'js/model3d/detali/tablichka.js',
+  'js/model3d/detali/ventil-igolchatyj.json',
+  'js/model3d/detali/ventil-igolchatyj.js',
+  'js/vendor/three/jsm/environments/RoomEnvironment.js',
+  'js/vendor/three/jsm/geometries/RoundedBoxGeometry.js',
+  'js/vendor/three/jsm/utils/BufferGeometryUtils.js',
+  'js/vendor/three/jsm/postprocessing/EffectComposer.js',
+  'js/vendor/three/jsm/postprocessing/RenderPass.js',
+  'js/vendor/three/jsm/postprocessing/ShaderPass.js',
+  'js/vendor/three/jsm/postprocessing/OutlinePass.js',
+  'js/vendor/three/jsm/postprocessing/OutputPass.js',
+  'js/vendor/three/jsm/postprocessing/Pass.js',
+  'js/vendor/three/jsm/postprocessing/MaskPass.js',
+  'js/vendor/three/jsm/shaders/CopyShader.js',
+  'js/vendor/three/jsm/shaders/OutputShader.js',
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png',

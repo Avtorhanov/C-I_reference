@@ -6,6 +6,7 @@
  * С 16.12: у шаблона поле sim — dp (датчик разности давлений, js/model3d/signal.js), uz, vihr, gaz (js/model3d/sim/);
  * параметр с choice — выбор варианта (первичный элемент, вид сенсора), неисправность с when — только для своего варианта. */
 import { createViewer } from './viewer.js';
+import { loadLib, partsMeta } from './detali.js';
 import { createSim, defaults, checkRange, fmt } from './signal.js';
 import { qFromDp } from './sim/raschet.js';
 
@@ -19,13 +20,16 @@ let toastT = 0;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3500); }
 
 (async () => {
-  let dev, tpl;
+  let dev, tpl, lib = {};
   try {
     if (!userId && !/^[a-z0-9-]+$/.test(devId)) throw new Error('нет прибора');
     dev = userId ? userModel(userId) : await (await fetch(`js/model3d/pribory/${devId}.json`)).json();
     if (!dev || !/^[a-z0-9-]+$/.test(dev.template)) throw new Error('нет модели');
     tpl = await (await fetch(`js/model3d/shablony/${dev.template}.json`)).json();
+    // шаблон из деталей библиотеки (detali/): описания и генераторы грузятся до сборки
+    lib = tpl.assembly ? await loadLib(tpl) : {};
   } catch (e) {
+    console.error(e);
     $('#sub').textContent = 'Не удалось открыть описание прибора.';
     $('#sceneError').hidden = false;
     $('#sceneError').textContent = 'Вернитесь в справочник и откройте модель из списка 3D на этом устройстве.';
@@ -56,7 +60,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   // Название детали на модели и в подписи — как в документе, со страницей и номером позиции.
   const legend = (() => {
     const names = {}, rows = [], keys = [];
-    for (const p of tpl.parts) if (p.docKey) { const pick = p.group || p.id; if (!keys.find(k => k.pick === pick)) { try { keys.push({ pick, re: new RegExp(p.docKey, 'iu') }); } catch (e) {} } }
+    for (const p of partsMeta(tpl, lib)) if (p.docKey) { const pick = p.group || p.id; if (!keys.find(k => k.pick === pick)) { try { keys.push({ pick, re: new RegExp(p.docKey, 'iu') }); } catch (e) {} } }
     const short = t => { t = t.replace(/\s+/g, ' ').replace(/[\s.;:,–—-]+$/, '').trim(); t = t.length > 60 ? t.slice(0, 58).replace(/\s+\S*$/, '') + '…' : t; return t.charAt(0).toUpperCase() + t.slice(1); };
     for (const it of dev.docParts || []) {
       const k = keys.find(k => k.re.test(it.t)), row = Object.assign({}, it, { pick: k ? k.pick : null });
@@ -80,7 +84,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   }
   $('#cv').addEventListener('webglcontextlost', () => notice('Графика временно недоступна. Ожидание восстановления…'));
   $('#cv').addEventListener('webglcontextrestored', () => notice(''));
-  const rebuild = () => { viewer.build(tpl, vals, { names: legend.names }); if (prin && prin.on) showStep(); };
+  const rebuild = () => { viewer.build(tpl, vals, { names: legend.names, lib }); if (prin && prin.on) showStep(); };
   let prin = null;
   rebuild();
   window.toir3d = viewer;   // для проверки в Playwright: toir3d.triangles

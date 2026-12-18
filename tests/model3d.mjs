@@ -1,6 +1,10 @@
 // Проверка расчёта сигнала 3D-стенда: node tests/model3d.mjs
 import { readFileSync } from 'node:fs';
 import { createSim, defaults, checkRange } from '../js/model3d/signal.js';
+import { loadLib, partsMeta, allPicks } from '../js/model3d/detali.js';
+// библиотека деталей в node: описания и генераторы из js/model3d/detali/
+const detIO = { json: async n => JSON.parse(readFileSync(new URL('../js/model3d/detali/' + n, import.meta.url))), module: async n => import(new URL('../js/model3d/detali/' + n, import.meta.url).href) };
+const picksOf = async t => allPicks(t, await loadLib(t, detIO));
 
 const dev = JSON.parse(readFileSync(new URL('../js/model3d/pribory/rosemount-3051cd.json', import.meta.url)));
 const tpl = JSON.parse(readFileSync(new URL('../js/model3d/shablony/pdt-koplanarnyj.json', import.meta.url)));
@@ -37,8 +41,11 @@ ok('уравнительный открыт → 4 мА', near(run(st => { st.fau
   ok('демпфирование 0,4 с → ~63 % через 0,4 с', near(r.pct, 63.2, 1.5), r.pct);
 }
 ok('шкала меньше минимальной — предупреждение', checkRange(dev, 0, 3).length > 0);
-ok('у каждой неисправности шаблона есть деталь', tpl.faults.every(f => f.parts.every(p => tpl.parts.some(x => (x.group || x.id) === p.split('#')[0]))));
-ok('у каждого параметра есть деталь', tpl.params.every(p => p.parts.every(id => tpl.parts.some(x => (x.group || x.id) === id))));
+{
+  const picks = await picksOf(tpl);
+  ok('у каждой неисправности шаблона есть деталь', tpl.faults.every(f => f.parts.every(p => picks.has(p.split('#')[0]))));
+  ok('у каждого параметра есть деталь', tpl.params.every(p => p.parts.every(id => picks.has(id))));
+}
 
 // ---------- расходомеры и газоанализатор: вид по тексту документа и расчёт ----------
 import vm from 'node:vm';
@@ -133,9 +140,9 @@ import { termoDefaults, termoSim, boff } from '../js/model3d/sim/raschet.js';
   ok('модель текущей версии не пересобирается', M3.upgrade(m, tm) === null);
   // шаблоны: у деталей и неисправностей связи, выражения docKey компилируются
   for (const id of ['rashodomer-uz', 'rashodomer-vihr', 'rashodomer-termo', 'gazoanalizator', 'datchik-davleniya', 'pdt-koplanarnyj']) {
-    const t = tplOf(id), has = p => t.parts.some(x => (x.group || x.id) === String(p).split('#')[0]);   // «pp#1» — деталь из повтора
+    const t = tplOf(id), lib = await loadLib(t, detIO), picks = allPicks(t, lib), has = p => picks.has(String(p).split('#')[0]);   // «pp#1» — деталь из повтора
     ok(`${id}: связи деталей у неисправностей и параметров`, t.faults.every(f => f.parts.every(has)) && t.params.every(p => (p.parts || []).every(has)));
-    ok(`${id}: docKey — правильные выражения`, t.parts.every(x => { try { if (x.docKey) new RegExp(x.docKey, 'iu'); return true; } catch (e) { return false; } }));
+    ok(`${id}: docKey — правильные выражения`, partsMeta(t, lib).every(x => { try { if (x.docKey) new RegExp(x.docKey, 'iu'); return true; } catch (e) { return false; } }));
   }
   // лучи: снизу вверх, у трёх — ±zc
   ok('boff: 3 луча → −0,5 / 0 / 0,5', [0, 1, 2].map(k => boff(k, 3, 0.5)).join() === '-0.5,0,0.5');
@@ -180,10 +187,13 @@ import { termoDefaults, termoSim, boff } from '../js/model3d/sim/raschet.js';
 
 // ---------- принцип работы: шаги шаблонов ссылаются на свои детали ----------
 for (const id of ['pdt-koplanarnyj', 'datchik-davleniya', 'rashodomer-uz', 'rashodomer-vihr', 'rashodomer-termo', 'gazoanalizator']) {
-  const t = JSON.parse(readFileSync(new URL(`../js/model3d/shablony/${id}.json`, import.meta.url))), ids = new Set(t.parts.map(x => x.group || x.id));
+  const t = JSON.parse(readFileSync(new URL(`../js/model3d/shablony/${id}.json`, import.meta.url))), ids = await picksOf(t);
   const miss = (t.principle || []).flatMap(st => [...st.focus, ...(st.ctx || []), ...(st.hl || [])].filter(x => !ids.has(x)).map(x => st.t + ': ' + x));
   ok(`${id}: шаги «Принцип работы» есть и ссылаются на детали шаблона`, (t.principle || []).length >= 2 && !miss.length, miss);
 }
+
+// ---------- библиотека деталей (18.12): реестр, порты, параметры, подвижные части, бюджет ----------
+await import('./detali.mjs').then(m => m.run(ok, near, { M3, dev, tplOf, detIO }));
 
 console.log(bad ? `\nОшибок: ${bad}` : '\nВсё сходится');
 process.exit(bad ? 1 : 0);
