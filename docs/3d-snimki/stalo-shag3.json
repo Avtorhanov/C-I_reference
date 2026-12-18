@@ -1,0 +1,33 @@
+{
+ "date": "2026-12-18T16:26:50.702Z",
+ "items": [
+  {
+   "device": "uz",
+   "triangles": 76664,
+   "trianglesExploded": 76664,
+   "fps": 20.6,
+   "errors": []
+  },
+  {
+   "device": "vihr",
+   "triangles": 71396,
+   "trianglesExploded": 71396,
+   "fps": 17.7,
+   "errors": []
+  },
+  {
+   "device": "termo",
+   "triangles": 22308,
+   "trianglesExploded": 22308,
+   "fps": 32.8,
+   "errors": []
+  },
+  {
+   "device": "gaz",
+   "triangles": 22552,
+   "trianglesExploded": 22552,
+   "fps": 32,
+   "errors": []
+  }
+ ]
+}
