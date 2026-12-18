@@ -5,6 +5,7 @@
  * Введённые размеры хранятся на телефоне: localStorage «toir-3d-<id прибора>».
  * С 16.12: у шаблона поле sim — dp (датчик разности давлений, js/model3d/signal.js), uz, vihr, gaz (js/model3d/sim/);
  * termop — термопреобразователь (js/model3d/sim/termopreobrazovatel.js, своя панель «Работа»);
+ * с 18.12 — manometr (показывающий манометр, js/model3d/sim/manometr.js: тот же интерфейс createWork);
  * параметр с choice — выбор варианта (первичный элемент, вид сенсора), неисправность с when — только для своего варианта. */
 import { createViewer } from './viewer.js';
 import { loadLib, partsMeta } from './detali.js';
@@ -226,7 +227,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
       const value = $('#' + input.id + 'V');
       const row = input.closest('.f'), label = row.querySelector('label');
       const caption = document.createElement('label');
-      caption.htmlFor = input.id; caption.textContent = generic ? (input.dataset.cap || (input.id === 'c' ? 'Газ' : 'Скорость')) : dev.signal.gauge ? 'P' : 'ΔP';
+      caption.htmlFor = input.id; caption.textContent = generic ? (input.dataset.cap || (input.id === 'c' ? 'Газ' : input.id === 'p' ? 'P' : 'Скорость')) : dev.signal.gauge ? 'P' : 'ΔP';
       $('#liveControl').replaceChildren(caption, input, value);
       stage.restoreInput = () => { label.append(value); row.append(input); caption.remove(); };
     } else stage.restoreInput?.();
@@ -257,8 +258,8 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   const srcAllHtml = `Прибор: ${esc(dev.name)}${dev.maker ? ', ' + esc(dev.maker) : ''}. Документ: ${esc(dev.doc)}.${dev.card ? ` Карточка: ${esc(dev.card)}.` : ''}<br><br>${esc(dev.about)}<br><br>${esc(tpl.about)}`;
   if (generic) {
     $('#workDP').hidden = true; $('#workGen').hidden = false;
-    // своя вкладка «Работа»: термопреобразователь и регулирующий клапан (js/model3d/sim/), остальные — sim/paneli.js
-    const { createWork } = await import(tpl.sim === 'termop' ? './sim/termopreobrazovatel.js' : tpl.sim === 'klapan' ? './sim/klapan-pozicioner.js' : './sim/paneli.js');
+    // своя вкладка «Работа»: термопреобразователь, регулирующий клапан, показывающий манометр (js/model3d/sim/), остальные — sim/paneli.js
+    const { createWork } = await import(tpl.sim === 'termop' ? './sim/termopreobrazovatel.js' : tpl.sim === 'klapan' ? './sim/klapan-pozicioner.js' : tpl.sim === 'manometr' ? './sim/manometr.js' : './sim/paneli.js');
     work = createWork({ dev, tpl, el: $('#workGen'), esc });
     st = work.st;
     $('#srcAll').innerHTML = srcAllHtml;

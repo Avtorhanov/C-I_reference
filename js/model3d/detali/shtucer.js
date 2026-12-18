@@ -21,5 +21,7 @@ export default function (P, K) {
     iso.push(K.corr(Rf * 0.56, { rings: 5, amp: 0.8 }).translate(0, -Hs + 1.2, 0));
   }
   const y0 = vid === 1 ? -Hs + 16 : -Hs + 2;
+  // kanal = 1 (манометр): мембраны нет, канал со средой — на всю длину штуцера
+  if (P.kanal) return { body, iso: [], oil: [K.cyl(2, -Hs + (vid === 0 ? 0.01 : 0), -0.01, { seg: 12 })] };
   return { body, iso, oil: [K.cyl(2, y0, 0, { seg: 12 })] };
 }

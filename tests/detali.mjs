@@ -9,7 +9,8 @@ const ROOT = new URL('../', import.meta.url);
 const read = p => readFileSync(new URL(p, ROOT), 'utf8');
 // расчёты, которые понимает viewer.js (simFrame, makeFlow, setSim)
 const SIMS = new Set(['diaphragm', 'eqHandle', 'plugH', 'plugL', 'flow', 'lcd', 'glow', 'beam', 'ray', 'txA', 'txB', 'vprobe', 'fluidH', 'fluidL', 'lampOn', 'ecGlow', 'detMeas', 'detRef',
-  'stroke', 'valveFlow', 'gaugeSup', 'gaugeOut']);   // регулирующий клапан: ход (slide/turn/squash/bulge), поток по пути, стрелки манометров
+  'stroke', 'valveFlow', 'gaugeSup', 'gaugeOut',
+  'gaugeTube', 'gaugeBellows', 'gaugeLink', 'gaugeSector', 'gaugeNeedle']);   // регулирующий клапан: ход (slide/turn/squash/bulge), поток по пути, стрелки манометров; показывающий манометр: элемент, тяга, сектор, стрелка
 // настройки сборок — по файлу на шаблон: tests/detali/<шаблон>.mjs (variants, need, faults, old)
 const CFG = {};
 for (const f of readdirSync(new URL('tests/detali/', ROOT)).filter(f => f.endsWith('.mjs')).sort())

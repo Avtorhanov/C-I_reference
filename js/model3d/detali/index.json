@@ -42,6 +42,11 @@
     { "id": "rama-bugel", "gen": "rama-bugel" },
     { "id": "mim", "gen": "mim" },
     { "id": "uzel-obratnoj-svyazi", "gen": "uzel-obratnoj-svyazi" },
-    { "id": "pozicioner", "gen": "pozicioner" }
+    { "id": "pozicioner", "gen": "pozicioner" },
+    { "id": "korpus-manometra", "gen": "korpus-manometra" },
+    { "id": "trubka-burdona", "gen": "trubka-burdona" },
+    { "id": "silfon", "gen": "silfon" },
+    { "id": "peredatochnyj-mekhanizm", "gen": "peredatochnyj-mekhanizm" },
+    { "id": "cifferblat-strelka", "gen": "cifferblat-strelka" }
   ]
 }

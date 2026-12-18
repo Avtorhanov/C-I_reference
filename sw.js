@@ -28,7 +28,7 @@
  * toir-v19: библиотека деталей 3D (js/model3d/detali.js, detali/), перепадчик и датчик давления из деталей по портам;
  *           освещение окружения, физические материалы, тень и контур (js/vendor/three/jsm).
  */
-var VERSION = 'toir-v20';
+var VERSION = 'toir-v21';
 var OCR_CACHE = 'toir-ocr-1';   // модели — в своём кэше: при обновлении приложения 40 МБ не скачиваются заново
 var SHELL = [
   './',
@@ -71,6 +71,10 @@ var SHELL = [
   'js/model3d/sim/raschet.js',
   'js/model3d/sim/paneli.js',
   'js/model3d/sim/termopreobrazovatel.js',
+  'js/model3d/shablony/manometr.json',
+  'js/model3d/sim/raschet.js',
+  'js/model3d/sim/paneli.js',
+  'js/model3d/sim/manometr.js',
   'js/model3d/pribory/rosemount-3051cd.json',
   'js/vendor/three/three.module.min.js',
   'js/vendor/three/OrbitControls.js',
@@ -159,6 +163,16 @@ var SHELL = [
   'js/model3d/detali/uzel-obratnoj-svyazi.js',
   'js/model3d/detali/pozicioner.json',
   'js/model3d/detali/pozicioner.js',
+  'js/model3d/detali/korpus-manometra.json',
+  'js/model3d/detali/korpus-manometra.js',
+  'js/model3d/detali/trubka-burdona.json',
+  'js/model3d/detali/trubka-burdona.js',
+  'js/model3d/detali/silfon.json',
+  'js/model3d/detali/silfon.js',
+  'js/model3d/detali/peredatochnyj-mekhanizm.json',
+  'js/model3d/detali/peredatochnyj-mekhanizm.js',
+  'js/model3d/detali/cifferblat-strelka.json',
+  'js/model3d/detali/cifferblat-strelka.js',
   'js/vendor/three/jsm/environments/RoomEnvironment.js',
   'js/vendor/three/jsm/geometries/RoundedBoxGeometry.js',
   'js/vendor/three/jsm/utils/BufferGeometryUtils.js',

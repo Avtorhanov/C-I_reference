@@ -46,6 +46,8 @@ export const PAL = {
   select: 0x39c6ff, fault: 0xff3b2f, focus: 0xf0a24a
 };
 const css = h => '#' + h.toString(16).padStart(6, '0');
+// подвижные части показывающего манометра (js/model3d/detali: trubka-burdona, silfon, peredatochnyj-mekhanizm, cifferblat-strelka)
+const GAUGE_SIMS = new Set(['gaugeTube', 'gaugeBellows', 'gaugeLink', 'gaugeSector', 'gaugeNeedle']);
 
 const MATS = {
   steel:    { color: 0xb3bdc9, metalness: 0.8,  roughness: 0.34 },
@@ -247,6 +249,35 @@ export function createViewer({ canvas, labels }) {
     });
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
   }
+  /* шкала показывающего прибора на круге (CircleGeometry, uv по кругу): { lo, hi, unit, sweep — угол шкалы, град.,
+   * cls — класс точности (текст), title } — штрихи, числа, единица; круглые числа делений подбираются сами */
+  function dialTexture(d) {
+    const c = document.createElement('canvas'), W = 1024, cx = W / 2; c.width = c.height = W;
+    const g = c.getContext('2d'), lo = Number(d.lo) || 0, hi = Number(d.hi) > lo ? Number(d.hi) : lo + 1, sw = (Number(d.sweep) || 270) * Math.PI / 180;
+    g.fillStyle = '#f4f6f8'; g.fillRect(0, 0, W, W);
+    const span = hi - lo, raw = span / 8, p10 = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 2.5, 5, 10].map(k => k * p10).find(x => span / x <= 10) || 10 * p10, minor = /^2\.?5/.test(String(step / p10)) ? 5 : String(step / p10)[0] === '2' ? 4 : 5;
+    const ang = v => Math.PI / 2 + sw / 2 - sw * (v - lo) / span, R = W * 0.4;
+    g.strokeStyle = '#1b2026'; g.lineCap = 'butt';
+    g.lineWidth = 5; g.beginPath(); g.arc(cx, cx, R, -ang(lo), -ang(hi)); g.stroke();
+    // отметки — кратные цене деления, числа — кратные шагу (ноль шкалы −1,6…1,6 — на отметке с числом)
+    const dv = step / minor, i0 = Math.ceil(lo / dv - 1e-6), i1 = Math.floor(hi / dv + 1e-6);
+    for (let i = i0; i <= i1; i++) {
+      const v = i * dv, a = ang(v), j = ((i % minor) + minor) % minor, big = j === 0, mid = !big && minor % 2 === 0 && j === minor / 2, L = big ? 52 : mid ? 36 : 24;
+      g.lineWidth = big ? 7 : 3; g.beginPath(); g.moveTo(cx + R * Math.cos(a), cx - R * Math.sin(a)); g.lineTo(cx + (R - L) * Math.cos(a), cx - (R - L) * Math.sin(a)); g.stroke();
+      if (big) {
+        const t = String(+v.toFixed(6)).replace('.', ',');
+        g.fillStyle = '#1b2026'; g.font = `600 ${t.length > 4 ? 52 : 64}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(t, cx + (R - 100) * Math.cos(a), cx - (R - 100) * Math.sin(a));
+      }
+    }
+    g.fillStyle = '#1b2026'; g.textAlign = 'center';
+    g.font = '700 76px system-ui, -apple-system, Segoe UI, Roboto, sans-serif'; g.fillText(textOf(d.unit || ''), cx, cx + R * 0.42);
+    g.font = '500 44px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+    if (d.cls) g.fillText(textOf(d.cls), cx, cx + R * 0.66);
+    if (d.title) g.fillText(textOf(d.title).slice(0, 24), cx, cx - R * 0.34);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  }
   // ось детали может быть выражением («housing == 1 ? 'y' : 'z'») — тогда вычисляется
   function axisOf(a, sc) {
     if (a === undefined || a === 'x' || a === 'y' || a === 'z') return a;
@@ -444,12 +475,13 @@ export function createViewer({ canvas, labels }) {
         const list = geos[part.id]; if (!list || !list.length) continue;
         const pick = pickOf(inst.def, part.id), meta = Object.assign({}, part, (tpl.meta || {})[pick] || {});
         const g = new THREE.Group(); g.position.copy(P0); g.quaternion.copy(Q0);
-        const ms = list.map(({ geo, mat, text }) => {
+        const ms = list.map(({ geo, mat, text, dial }) => {
           const m = new THREE.Mesh(geo, material(mat));
           if (text !== undefined) {
             geo.computeBoundingBox(); const s = geo.boundingBox.getSize(new THREE.Vector3());
             m.material.map = tagTexture(text, s.x, s.y); m.material.needsUpdate = true;
           }
+          if (dial) { m.material.map = dialTexture(dial); m.material.needsUpdate = true; }   // шкала показывающего прибора (манометр)
           if (geo.userData.double) m.userData.double = true;
           return m;
         });
@@ -1009,7 +1041,7 @@ export function createViewer({ canvas, labels }) {
     if ('plugL' in s) plugs.L = s.plugL;
     if ('flow' in s) flowSpeed = s.flow;
     if ('lcd' in s && s.lcd !== lcdText) { lcdText = s.lcd; drawLcd(s.lcd); }
-    for (const k of ['beams', 'gasOut', 'gasIn', 'ir', 'heat', 'vortexF', 'clog', 'empty', 'dirty', 'lampOff']) if (k in s) S[k] = s[k];
+    for (const k of ['beams', 'gasOut', 'gasIn', 'ir', 'heat', 'vortexF', 'clog', 'empty', 'dirty', 'lampOff', 'gauge']) if (k in s) S[k] = s[k];
     if (s.mv) Object.assign(MV, s.mv);
   }
   function simFrame(dt) {
@@ -1032,6 +1064,9 @@ export function createViewer({ canvas, labels }) {
       }
       if (r.sim === 'plugH') r.group.visible = plugs.H && (!isolated || isolated === r.pick);
       if (r.sim === 'plugL') r.group.visible = plugs.L && (!isolated || isolated === r.pick);
+      // показывающий манометр: чувствительный элемент, тяга, сектор, трибка и стрелка — геометрия детали сама пересчитывает
+      // точки по состоянию { f — доля шкалы у стрелки, e — деформация элемента } (deform в генераторе детали)
+      if (GAUGE_SIMS.has(r.sim) && S.gauge) for (const m of r.meshes) if (m.geometry.userData.deform) m.geometry.userData.deform(S.gauge);
     }
     if (flow) {
       const m4 = new THREE.Matrix4(), c = new THREE.Color(), v = 30 + 170 * Math.abs(flowSpeed), sgn = flowSpeed < 0 ? -1 : 1;
