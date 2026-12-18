@@ -63,9 +63,9 @@ const aU = an(uzDoc, 'rashodomer-uz'), aV = an(vihrDoc, 'rashodomer-vihr'), aG =
 ok('документ без признаков → выбрать вручную', !M3.analyze(doc('Прочее', 'Инструкция по охране труда при работе на высоте, ограждения и страховочные системы.')).ok);
 ok('выбор вручную строит модель', M3.analyze(doc('Прочее', 'Инструкция по охране труда.'), 'gazoanalizator').ok);
 for (const id of ['rashodomer-uz', 'rashodomer-vihr', 'gazoanalizator']) {
-  const t = tplOf(id);
-  ok(`${id}: у неисправностей есть детали`, t.faults.every(f => f.parts.every(p => t.parts.some(x => (x.group || x.id) === p.split('#')[0]))));
-  ok(`${id}: у параметров есть детали`, t.params.every(p => p.parts.every(q => t.parts.some(x => (x.group || x.id) === q))));
+  const t = tplOf(id), pk = await picksOf(t);   // старый формат (parts) и сборка из деталей (assembly)
+  ok(`${id}: у неисправностей есть детали`, t.faults.every(f => f.parts.every(p => pk.has(p.split('#')[0]))));
+  ok(`${id}: у параметров есть детали`, t.params.every(p => p.parts.every(q => pk.has(q))));
 }
 { // ультразвук: v = 2 м/с, D2 = 96 мм → Q = 52,1 м³/ч; по потоку быстрее
   const dev = M3.buildModel(aU), st = uzDefaults(dev), sim = uzSim(dev), vals = { Dv: 96, phi: 45, zc: 0.5 };
