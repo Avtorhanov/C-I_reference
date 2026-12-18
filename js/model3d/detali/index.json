@@ -20,7 +20,7 @@
     { "id": "stojka-konvertora", "gen": "stojka-konvertora" },
     { "id": "korpus-pryamougolnyj", "gen": "korpus-pryamougolnyj" },
     { "id": "korobka-klemmnaya", "gen": "korobka-klemmnaya" },
-    { "id": "kronshtejn", "gen": "kronshtejn" },
+    { "id": "kronshtejn-konvertora", "gen": "kronshtejn-konvertora" },
     { "id": "kabel-signalnyj", "gen": "kabel-signalnyj" }
   ]
 }
