@@ -225,7 +225,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
       const value = $('#' + input.id + 'V');
       const row = input.closest('.f'), label = row.querySelector('label');
       const caption = document.createElement('label');
-      caption.htmlFor = input.id; caption.textContent = generic ? (input.id === 'c' ? 'Газ' : 'Скорость') : dev.signal.gauge ? 'P' : 'ΔP';
+      caption.htmlFor = input.id; caption.textContent = generic ? (input.dataset.cap || (input.id === 'c' ? 'Газ' : 'Скорость')) : dev.signal.gauge ? 'P' : 'ΔP';
       $('#liveControl').replaceChildren(caption, input, value);
       stage.restoreInput = () => { label.append(value); row.append(input); caption.remove(); };
     } else stage.restoreInput?.();
@@ -256,7 +256,8 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   const srcAllHtml = `Прибор: ${esc(dev.name)}${dev.maker ? ', ' + esc(dev.maker) : ''}. Документ: ${esc(dev.doc)}.${dev.card ? ` Карточка: ${esc(dev.card)}.` : ''}<br><br>${esc(dev.about)}<br><br>${esc(tpl.about)}`;
   if (generic) {
     $('#workDP').hidden = true; $('#workGen').hidden = false;
-    const { createWork } = await import('./sim/paneli.js');
+    // регулирующий клапан с позиционером — своя вкладка (js/model3d/sim/klapan-pozicioner.js), остальные — sim/paneli.js
+    const { createWork } = await import(tpl.sim === 'klapan' ? './sim/klapan-pozicioner.js' : './sim/paneli.js');
     work = createWork({ dev, tpl, el: $('#workGen'), esc });
     st = work.st;
     $('#srcAll').innerHTML = srcAllHtml;
@@ -367,6 +368,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
 
   // живая строка для расходомеров и газоанализатора — из того же расчёта, что вкладка «Работа»
   function liveGen(r, ro) {
+    if (work && work.live) return work.live(r);
     if (tpl.sim === 'uz' && r.beams && r.beams.length) { const b = r.beams[Math.floor(r.beams.length / 2)]; return `tAB ${fmt(b.tAB * 1e6, 2)} мкс · tBA ${fmt(b.tBA * 1e6, 2)} мкс · Δt ${fmt(b.dt * 1e9, 0)} нс → ${fmt(r.Q, 1)} м³/ч`; }
     if (tpl.sim === 'vihr') return `f = ${fmt(r.fSeen, 1)} Гц → Q ${fmt(r.Q, 2)} м³/ч → ${fmt(r.I, 2)} мА`;
     if (tpl.sim === 'termo') return `нагрев ${fmt(r.Pseen, 2)} Вт → ${fmt(r.Qm, 1)} кг/ч → ${fmt(r.I, 2)} мА`;

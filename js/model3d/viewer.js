@@ -167,6 +167,9 @@ export function createViewer({ canvas, labels }) {
   let beams = [], gas = null, rays = [], vort = null;
   let curValues = {}, curTpl = null, paintHex = null, docNames = {}, assembly = [];
   const S = { beams: [], gasOut: 0, gasIn: 0, ir: 1, heat: 0, vortexF: 0, clog: 0 };   // состояние анимаций от стенда
+  // подвижные части деталей по именам расчёта (18.12, регулирующий клапан): setSim({ mv: { stroke: 0…1, … } }) —
+  // ход штока, поворот рычага и стрелок, сжатие пружин, прогиб мембраны, поток по пути (kind slide/turn/squash/bulge/stream)
+  const MV = {};
   let home = null;
   // принцип работы (17.12): шаг из tpl.principle — детали в фокусе (остальное почти прозрачно), метки, график давления
   let prin = null, prinRaw = null, lastSc = null;
@@ -452,12 +455,13 @@ export function createViewer({ canvas, labels }) {
         });
         const mv = (inst.spec.moves || []).find(x => x.part === part.id);
         const sim = mv ? ((inst.def.sim || {})[mv.id] ?? mv.sim) : undefined;
-        let spin = null, spinAxis = null;
+        let spin = null, spinAxis = null, mvg = null;
         if (mv && mv.kind === 'rotate' && mv.pivot) {   // рукоятка: вращение вокруг своей оси через pivot
           const pv = new THREE.Vector3(ev(mv.pivot[0], inst.P), ev(mv.pivot[1], inst.P), ev(mv.pivot[2], inst.P));
           spin = new THREE.Group(); spin.position.copy(pv); spinAxis = mv.axis || 'z';
           ms.forEach(m => { m.geometry.translate(-pv.x, -pv.y, -pv.z); spin.add(m); }); g.add(spin);
-        } else ms.forEach(m => g.add(m));
+        } else if (mv && WRAP_KINDS.has(mv.kind)) mvg = wrapMove(mv, inst, ms, g);
+        else ms.forEach(m => g.add(m));
         // окно в корпусе (window/windowTop части — выражения от параметров детали; плоскости окна — в осях мира, как у старого формата)
         const win = part.window !== undefined ? ev(part.window, inst.P) : 0, winTop = part.windowTop !== undefined ? ev(part.windowTop, inst.P) : null;
         ms.forEach(m => { m.userData.pick = pick; m.userData.shell = !!part.shell; m.userData.win = win; m.userData.winTop = winTop; m.userData.cutaway = !!part.cutaway; });
@@ -467,7 +471,9 @@ export function createViewer({ canvas, labels }) {
         const c = new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3()).sub(g.position);
         // k — номер повтора экземпляра (путь УЗ расходомера): неисправность «pp#1», импульсы txA/txB по лучу k
         const kk = inst.def.k !== undefined ? Math.round(ev(inst.def.k, sc)) : 0;
-        const rec = { id: inst.id + '.' + part.id, pick, k: kk, group: g, home: P0.clone(), ex, explicit: true, sim, shell: !!part.shell, cutaway: !!part.cutaway, win, winTop, meshes: ms, center: c, spin, spinAxis, inst: inst.id, part: part.id };
+        const rec = { id: inst.id + '.' + part.id, pick, k: kk, group: g, home: P0.clone(), ex, explicit: true, sim, shell: !!part.shell, cutaway: !!part.cutaway, win, winTop, meshes: ms, center: c, spin, spinAxis, inst: inst.id, part: part.id, mvg };
+        if (mv && mv.kind === 'bulge') rec.bulge = { amp: ev(mv.amp, inst.P), rin: ev(mv.rin, inst.P) };
+        if (mv && mv.kind === 'stream' && mv.path) makeStream(rec, mv, inst);
         parts.push(rec);
         if (!byPick.has(pick)) {
           const dn = docNames[pick];
@@ -487,6 +493,59 @@ export function createViewer({ canvas, labels }) {
         if (inst.def.cloud && !gas) makeGas(inst.def.cloud, sc, rec);
         if (sim === 'txA' || sim === 'txB') txs[sim][kk] = rec;
       }
+    }
+  }
+  /* подвижные части деталей (kind slide / turn / squash): части кладутся во вложенную группу, её двигает simFrame по MV[sim].
+   * slide — сдвиг по оси axis на len × значение; turn — поворот вокруг оси axis ('x'|'y'|'z') через pivot от a0 до a1 градусов;
+   * squash — пружина: длина вдоль axis от закреплённого конца pivot, L0 при 0, L0 + dL при 1. */
+  const WRAP_KINDS = new Set(['slide', 'turn', 'squash']);
+  function wrapMove(mv, inst, ms, g) {
+    const P = inst.P, e = x => ev(x, P), w = new THREE.Group();
+    const m = { kind: mv.kind, sim: (inst.def.sim || {})[mv.id] ?? mv.sim, g: w, v: null };
+    if (mv.kind === 'slide') { m.axis = new THREE.Vector3(...mv.axis.map(e)).normalize(); m.len = e(mv.len); ms.forEach(x => w.add(x)); }
+    else {
+      const pv = new THREE.Vector3(...mv.pivot.map(e)); w.position.copy(pv); m.ax = mv.axis || 'z';
+      ms.forEach(x => { x.geometry.translate(-pv.x, -pv.y, -pv.z); w.add(x); });
+      if (mv.kind === 'turn') { m.a0 = e(mv.a0 ?? 0) * Math.PI / 180; m.a1 = e(mv.a1 ?? 0) * Math.PI / 180; }
+      else { m.L0 = Math.max(1e-3, e(mv.L0)); m.dL = e(mv.dL); }
+    }
+    g.add(w); return m;
+  }
+  // поток по пути в осях детали: частицы бегут по кривой со скоростью по MV[sim] (0 — стоят и скрыты)
+  function makeStream(rec, mv, inst) {
+    const paths = (Array.isArray(mv.path[0][0]) ? mv.path : [mv.path]).map(pp => new THREE.CatmullRomCurve3(pp.map(a => vec(a, inst.P)), false, 'centripetal', 0.3));
+    const n = 70, rr = ev(mv.r ?? 4, inst.P), geo = new THREE.SphereGeometry(Math.max(1, ev(mv.dot ?? 1.6, inst.P)), 7, 5);
+    const mat = new THREE.MeshStandardMaterial({ color: PAL.medium, emissive: 0x0c3550, roughness: 0.4 });
+    mat.userData.base = { transparent: false, opacity: 1, emissive: mat.emissive.clone(), emissiveIntensity: 1 };
+    const m = new THREE.InstancedMesh(geo, mat, n); m.userData.noPick = true; m.frustumCulled = false; m.visible = false;
+    const list = []; for (let i = 0; i < n; i++) list.push({ c: i % paths.length, t: Math.random(), j: 0.8 + 0.4 * Math.random(), o: new THREE.Vector3((Math.random() - 0.5) * rr, (Math.random() - 0.5) * rr, -Math.random() * rr) });
+    rec.group.add(m);
+    rec.stream = { m, paths, list, sim: (inst.def.sim || {})[mv.id] ?? mv.sim };
+  }
+  function moveFrame(r, dt) {
+    const v = MV[r.mvg ? r.mvg.sim : r.sim];
+    if (r.mvg) {
+      const m = r.mvg, x = Number.isFinite(v) ? v : 0;
+      if (m.kind === 'slide') m.g.position.copy(m.axis).multiplyScalar(m.len * x);
+      else if (m.kind === 'turn') m.g.rotation[m.ax] = m.a0 + (m.a1 - m.a0) * x;
+      else m.g.scale[m.ax] = Math.max(0.05, (m.L0 + m.dL * x) / m.L0);
+    }
+    if (r.bulge) {   // мембрана: середина (под тарелкой, r < rin) смещается на amp × значение, к заделке — плавно до нуля
+      const g = (r.meshes.find(o => o.geometry.userData.base) || r.meshes[0]).geometry, base = g.userData.base; if (!base) return;
+      const pos = g.attributes.position, R = g.userData.r, c0 = g.userData.c || [0, 0, 0], d = r.bulge.amp * (Number.isFinite(v) ? v : 0);
+      const ax = g.userData.axis === 'y' ? 1 : g.userData.axis === 'z' ? 2 : 0, u = ax === 0 ? 1 : 0, w = ax === 2 ? 1 : 2;
+      for (let i = 0; i < pos.count; i++) {
+        const a = base[i * 3 + u] - c0[u], b = base[i * 3 + w] - c0[w], q = Math.hypot(a, b), k = q <= r.bulge.rin ? 1 : sm((R - q) / Math.max(1e-3, R - r.bulge.rin));
+        pos.array[i * 3 + ax] = base[i * 3 + ax] + d * k;
+      }
+      pos.needsUpdate = true; g.computeVertexNormals();
+    }
+    if (r.stream) {
+      const s = r.stream, sp = MV[s.sim] || 0, m4 = new THREE.Matrix4(), p = new THREE.Vector3();
+      s.m.visible = sp > 0.002;
+      if (!s.m.visible) return;
+      s.list.forEach((q, i) => { q.t = (q.t + dt * (0.12 + 0.6 * sp) * q.j) % 1; p.copy(s.paths[q.c].getPointAt(q.t)).add(q.o); m4.makeTranslation(p.x, p.y, p.z); s.m.setMatrixAt(i, m4); });
+      s.m.instanceMatrix.needsUpdate = true;
     }
   }
   function buildPart(p, sc, named, suffix) {
@@ -951,9 +1010,11 @@ export function createViewer({ canvas, labels }) {
     if ('flow' in s) flowSpeed = s.flow;
     if ('lcd' in s && s.lcd !== lcdText) { lcdText = s.lcd; drawLcd(s.lcd); }
     for (const k of ['beams', 'gasOut', 'gasIn', 'ir', 'heat', 'vortexF', 'clog', 'empty', 'dirty', 'lampOff']) if (k in s) S[k] = s[k];
+    if (s.mv) Object.assign(MV, s.mv);
   }
   function simFrame(dt) {
     for (const r of parts) {
+      if (r.mvg || r.bulge || r.stream) moveFrame(r, dt);
       if (r.sim === 'diaphragm') {
         const g = (r.meshes.find(m => m.geometry.userData.base) || r.meshes[0]).geometry, pos = g.attributes.position, base = g.userData.base, R = g.userData.r, c0 = g.userData.c || [0, 0, 0];
         if (!base) continue;

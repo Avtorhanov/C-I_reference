@@ -31,6 +31,13 @@
     { "id": "korpus-pryamougolnyj", "gen": "korpus-pryamougolnyj" },
     { "id": "korobka-klemmnaya", "gen": "korobka-klemmnaya" },
     { "id": "kronshtejn-konvertora", "gen": "kronshtejn-konvertora" },
-    { "id": "kabel-signalnyj", "gen": "kabel-signalnyj" }
+    { "id": "kabel-signalnyj", "gen": "kabel-signalnyj" },
+    { "id": "korpus-klapana", "gen": "korpus-klapana" },
+    { "id": "kryshka-salnik", "gen": "kryshka-salnik" },
+    { "id": "shtok", "gen": "shtok" },
+    { "id": "rama-bugel", "gen": "rama-bugel" },
+    { "id": "mim", "gen": "mim" },
+    { "id": "uzel-obratnoj-svyazi", "gen": "uzel-obratnoj-svyazi" },
+    { "id": "pozicioner", "gen": "pozicioner" }
   ]
 }

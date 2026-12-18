@@ -34,6 +34,13 @@
 | korobka-klemmnaya | типовое, не из документа | не проверено; резьба отверстия — по обозначению | — |
 | kronshtejn-konvertora | типовое, не из документа | не проверено | — |
 | kabel-signalnyj | типовое | не проверено | — |
+| korpus-klapana | типовое, не из документа (корпус клапана в документах на позиционеры не описан); фланцы — EN 1092-1 PN6 тип 01, таблица BOLTS (Fabrizio Pollastri) | строительная длина, стенки, седло, плунжер — не проверено | MIT (таблица фланцев BOLTS), остальное — своё |
+| kryshka-salnik | типовое, не из документа | не проверено | — |
+| shtok | типовое, не из документа | не проверено | — |
+| rama-bugel | типовое, не из документа; площадка NAMUR — по названию стандарта IEC 60534-6-1 (руководства SAMSON 3730-3, с. 29; TS600, п. 3.2) | размеры площадки по стандарту — не проверено | — |
+| mim | типовое, не из документа | диапазон пружин, площадь мембраны — не проверено | — |
+| uzel-obratnoj-svyazi | типовое, не из документа | не проверено | — |
+| pozicioner | типовое, не из документа; принцип — SAMSON 3730-3 (с. 18–19), TS600 (с. 11), DVC6200 (с. 72); присоединения — DVC6200 (с. 7, 26), SAMSON 3730-3 (с. 30) | форма и размеры — не проверено | — |
 
 ## Сторонний код
 - three.js r170 (MIT) — js/vendor/three; для деталей добавлены из examples/jsm: RoomEnvironment, RoundedBoxGeometry, BufferGeometryUtils, EffectComposer, RenderPass, ShaderPass, OutlinePass, OutputPass, Pass, MaskPass, CopyShader, OutputShader (см. js/vendor/three/SOURCES.txt).
