@@ -17,6 +17,13 @@
 | truba-s-flancami | типовое | фланцы: EN 1092-1 PN6 тип 01 (плоский приварной) — наружный диаметр D, окружность болтов k, отверстия d2, число болтов, толщина b по DN | **BOLTS**, data/flanges.blt, класс plateflange — автор Fabrizio Pollastri, лицензия **MIT** (https://github.com/boltsparts/BOLTS; в BOLTS источник таблицы — zetamec.com). Таблица перенесена в js/model3d/detali.js (EN1092_PN6_T01). Другие PN, ГОСТ 33259, ASME B16.5 — таблиц с совместимой лицензией нет, не проверено |
 | tablichka | типовое | не проверено | — |
 | ventil-igolchatyj | типовое, не из документа | не проверено | — |
+| truba-izmeritelnaya | типовое, не из документа (обечайка, горловины, гнёзда, болты) | внутренний диаметр, строительная длина, фланцы D / D1 / число болтов — из документа через параметры шаблона (РЭ UFM 3030, табл. 3а, с. 12 — по умолчанию); толщина фланца, обечайка, угол φ и смещение путей — не проверено | — |
+| preobrazovatel-uz | типовое, не из документа | не проверено | — |
+| stojka-konvertora | типовое, не из документа | высота — из высоты M документа через шаблон; остальное не проверено | — |
+| korpus-pryamougolnyj | типовое, не из документа | a, b, c — из документа через параметры шаблона (РЭ UFM 3030, табл. 4, с. 19 — по умолчанию); резьба отверстий — по обозначению | — |
+| korobka-klemmnaya | типовое, не из документа | не проверено; резьба отверстия — по обозначению | — |
+| kronshtejn | типовое, не из документа | не проверено | — |
+| kabel-signalnyj | типовое | не проверено | — |
 
 ## Сторонний код
 - three.js r170 (MIT) — js/vendor/three; для деталей добавлены из examples/jsm: RoomEnvironment, RoundedBoxGeometry, BufferGeometryUtils, EffectComposer, RenderPass, ShaderPass, OutlinePass, OutputPass, Pass, MaskPass, CopyShader, OutputShader (см. js/vendor/three/SOURCES.txt).
