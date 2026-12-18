@@ -18,6 +18,8 @@ export default function (P, K) {
     if (s < 0) b.rotateY(Math.PI);
     body.push(b.translate(0, hy, zc));
   }
+  // третий прилив слева ниже оси (vvod3 = 1; по умолчанию его нет — корпус прежний)
+  if (P.vvod3) body.push(K.lathe([[rv + 0.4, R * 0.7], [15, R * 0.7], [15, R + 4], [13.5, R + 6], [rv + 0.4, R + 6], [rv + 0.4, R * 0.7]], { axis: 'x', seg: 36 }).rotateY(Math.PI).translate(0, hy - R * 0.42, zc));
   // площадка под табличку
   body.push(K.rbox(40, 6, 30, 2).translate(0, hy + R - 3, 0));
   // крышки

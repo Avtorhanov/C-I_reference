@@ -458,12 +458,16 @@ export function createViewer({ canvas, labels }) {
           spin = new THREE.Group(); spin.position.copy(pv); spinAxis = mv.axis || 'z';
           ms.forEach(m => { m.geometry.translate(-pv.x, -pv.y, -pv.z); spin.add(m); }); g.add(spin);
         } else ms.forEach(m => g.add(m));
-        ms.forEach(m => { m.userData.pick = pick; m.userData.shell = !!part.shell; m.userData.win = 0; m.userData.winTop = null; m.userData.cutaway = !!part.cutaway; });
+        // окно в корпусе (window/windowTop части — выражения от параметров детали; плоскости окна — в осях мира, как у старого формата)
+        const win = part.window !== undefined ? ev(part.window, inst.P) : 0, winTop = part.windowTop !== undefined ? ev(part.windowTop, inst.P) : null;
+        ms.forEach(m => { m.userData.pick = pick; m.userData.shell = !!part.shell; m.userData.win = win; m.userData.winTop = winTop; m.userData.cutaway = !!part.cutaway; });
         root.add(g);
         const ex = inst.explode.clone();
         if (part.explode) ex.add(new THREE.Vector3(ev(part.explode[0], inst.P), ev(part.explode[1], inst.P), ev(part.explode[2], inst.P)).applyQuaternion(Q0));
         const c = new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3()).sub(g.position);
-        const rec = { id: inst.id + '.' + part.id, pick, k: 0, group: g, home: P0.clone(), ex, explicit: true, sim, shell: !!part.shell, cutaway: !!part.cutaway, win: 0, winTop: null, meshes: ms, center: c, spin, spinAxis, inst: inst.id, part: part.id };
+        // k — номер повтора экземпляра (путь УЗ расходомера): неисправность «pp#1», импульсы txA/txB по лучу k
+        const kk = inst.def.k !== undefined ? Math.round(ev(inst.def.k, sc)) : 0;
+        const rec = { id: inst.id + '.' + part.id, pick, k: kk, group: g, home: P0.clone(), ex, explicit: true, sim, shell: !!part.shell, cutaway: !!part.cutaway, win, winTop, meshes: ms, center: c, spin, spinAxis, inst: inst.id, part: part.id };
         parts.push(rec);
         if (!byPick.has(pick)) {
           const dn = docNames[pick];
@@ -481,6 +485,7 @@ export function createViewer({ canvas, labels }) {
         if (sim === 'ray' && mv.path) rays.push({ rec, pts: mv.path.map(a => vec(a, inst.P).applyMatrix4(inst.M)), t: 0 });
         // облако газа экземпляра (координаты шаблона, как cloud у деталей старого формата) — у первой части экземпляра
         if (inst.def.cloud && !gas) makeGas(inst.def.cloud, sc, rec);
+        if (sim === 'txA' || sim === 'txB') txs[sim][kk] = rec;
       }
     }
   }
