@@ -17,6 +17,10 @@
 | truba-s-flancami | типовое | фланцы: EN 1092-1 PN6 тип 01 (плоский приварной) — наружный диаметр D, окружность болтов k, отверстия d2, число болтов, толщина b по DN | **BOLTS**, data/flanges.blt, класс plateflange — автор Fabrizio Pollastri, лицензия **MIT** (https://github.com/boltsparts/BOLTS; в BOLTS источник таблицы — zetamec.com). Таблица перенесена в js/model3d/detali.js (EN1092_PN6_T01). Другие PN, ГОСТ 33259, ASME B16.5 — таблиц с совместимой лицензией нет, не проверено |
 | tablichka | типовое | не проверено | — |
 | ventil-igolchatyj | типовое, не из документа | не проверено | — |
+| korpus-gazoanalizatora | виды корпуса (круглый с окном спереди, цилиндр с окном сверху и скобой, прямоугольный) — по признакам из текста РЭ ЭРИС Advant 2 (рис. 4), АТОМ (рис. 1–3), Dräger Polytron 8200/8310 (с. 5); форма — типовое, не из документа | диаметр 126 мм, глубина 111 мм по умолчанию — РЭ ЭРИС Advant 2, рис. 2, с. 10 (параметры шаблона); остальное — не проверено; отверстия под вводы M20×1,5 — типовое, не проверено | РЭ (сверка, в репозиторий не копируются) |
+| izmeritelnyj-modul | типовое; устройство ИК и термокаталитического сенсора — по РЭ Dräger Polytron 8200/8310, с. 6; электрохимический и ФИД — типовое (в РЭ не описано) | диаметр 70 мм по умолчанию — РЭ ЭРИС Advant 2, рис. 2, с. 10; высота и элементы — не проверено | РЭ (сверка) |
+| kolpak-sensora | типовое; назначение фильтра и насадки — РЭ ЭРИС Advant 2 (п. 18.6, рис. 23, с. 70), РЭ АТОМ | не проверено | РЭ (сверка) |
+| kronshtejn | типовое, не из документа (наличие скобы — РЭ Polytron 8200/8310, с. 5) | не проверено | — |
 
 ## Сторонний код
 - three.js r170 (MIT) — js/vendor/three; для деталей добавлены из examples/jsm: RoomEnvironment, RoundedBoxGeometry, BufferGeometryUtils, EffectComposer, RenderPass, ShaderPass, OutlinePass, OutputPass, Pass, MaskPass, CopyShader, OutputShader (см. js/vendor/three/SOURCES.txt).
