@@ -16,6 +16,10 @@
     { "id": "tablichka", "gen": "tablichka" },
     { "id": "ventil-igolchatyj", "gen": "ventil-igolchatyj" },
     { "id": "zazhimnoe-soedinenie", "gen": "zazhimnoe-soedinenie" },
-    { "id": "zond-termo", "gen": "zond-termo" }
+    { "id": "zond-termo", "gen": "zond-termo" },
+    { "id": "protochnaya-chast", "gen": "protochnaya-chast" },
+    { "id": "telo-obtekaniya", "gen": "telo-obtekaniya" },
+    { "id": "sensor-vihrej", "gen": "sensor-vihrej" },
+    { "id": "stojka", "gen": "stojka" }
   ]
 }

@@ -476,6 +476,7 @@ export function createViewer({ canvas, labels }) {
         }
         if (sim === 'plugH' || sim === 'plugL') g.visible = false;
         if (sim === 'glow' && !heatRec) heatRec = rec;
+        if (sim === 'vprobe') probeRec = rec;   // сенсор вихрей: вспышка на каждый вихрь (как у старого формата)
       }
     }
   }
