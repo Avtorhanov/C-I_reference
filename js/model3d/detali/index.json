@@ -35,6 +35,13 @@
     { "id": "gilza-zashchitnaya", "gen": "gilza-zashchitnaya" },
     { "id": "udlinitel-nippel", "gen": "udlinitel-nippel" },
     { "id": "golovka-soedinitelnaya", "gen": "golovka-soedinitelnaya" },
-    { "id": "chuvstvitelnyj-element", "gen": "chuvstvitelnyj-element" }
+    { "id": "chuvstvitelnyj-element", "gen": "chuvstvitelnyj-element" },
+    { "id": "korpus-klapana", "gen": "korpus-klapana" },
+    { "id": "kryshka-salnik", "gen": "kryshka-salnik" },
+    { "id": "shtok", "gen": "shtok" },
+    { "id": "rama-bugel", "gen": "rama-bugel" },
+    { "id": "mim", "gen": "mim" },
+    { "id": "uzel-obratnoj-svyazi", "gen": "uzel-obratnoj-svyazi" },
+    { "id": "pozicioner", "gen": "pozicioner" }
   ]
 }

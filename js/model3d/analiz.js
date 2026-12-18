@@ -13,7 +13,7 @@
  * Чего в тексте нет, остаётся значением шаблона с пометкой «не проверено» — ничего не досочиняется.
  * Шаблоны: датчик разности давлений и расходомер переменного перепада (pdt-koplanarnyj), датчик давления
  * (datchik-davleniya), ультразвуковой (rashodomer-uz), вихревой (rashodomer-vihr) и тепловой (rashodomer-termo)
- * расходомеры, стационарный газоанализатор (gazoanalizator), термопреобразователь ТС/ТП в гильзе (termopreobrazovatel).
+ * расходомеры, стационарный газоанализатор (gazoanalizator), термопреобразователь ТС/ТП в гильзе (termopreobrazovatel), регулирующий клапан с МИМ и позиционером (klapan-pozicioner).
  * Новый шаблон = запись в TEMPLATES + EXTRACT.
  * VERSION растёт при изменении разбора: модель старой версии справочник пересобирает по документу при открытии.
  * Готовые модели: встроенные (BUILTIN, js/model3d/pribory/*.json) и созданные по документам — localStorage
@@ -54,6 +54,11 @@
     id: 'termopreobrazovatel', kind: 'Термопреобразователь (ТС, ТП) в защитной гильзе', short: 'температура',
     sure: new RegExp(`термопреобразовател|термосопротивлен|термометр${W}*\\s+сопротивлени|термопар|термоэлектрическ${W}*\\s+преобразовател|(?<![а-яё])тс[пм](?![а-яё])|(?<![а-яё])тх[ак](?![а-яё])|(?<![a-z])pt\\s?100|защитн${W}*\\s+гильз|rosemount\\s*(?:644|248|3144)|\\b644[hr]\\b|temperature\\s+(?:transmitter|sensor)|thermocouple|(?<![a-z])rtd(?![a-z])|датчик${W}*\\s+температур|преобразовател${W}*\\s+температур`, 'gi'),
     hint: new RegExp(`холодн${W}*\\s+спа|компенсац${W}*\\s+холодн|(?<![а-яё])нсх(?![а-яё])|класс${W}*\\s+допуска|длин${W}*\\s+погружени|монтажн${W}*\\s+длин|клеммн${W}*\\s+головк|соединительн${W}*\\s+головк|(?:2|3|4)\\s*-?\\s*проводн`, 'gi')
+  }, {
+    // регулирующий клапан с МИМ и позиционером (18.12): прежде такие документы были «позиционер — шаблона пока нет» (OTHER)
+    id: 'klapan-pozicioner', kind: 'Регулирующий клапан с МИМ и позиционером', short: 'клапан',
+    sure: new RegExp(`позиционер|positioner|fieldvue|dvc\\s?6\\d{3}|контроллер${W}*\\s+клапан|регулирующ${W}*\\s+клапан|клапан${W}*\\s+регулирующ|control\\s+valve|исполнительн${W}*\\s+механизм|мембранн${W}*\\s+(?:исполнительн|привод)|(?<![0-9])373[01][\\s_-]?3(?![0-9])|(?<![a-z0-9])ts\\s?[68]00(?![0-9])`, 'gi'),
+    hint: new RegExp(`ход${W}*\\s+штока|давлени${W}*\\s+питания|возду${W}*\\s+питания|i\\/p|пневмоусилител|сопл${W}*[\\s-]+заслонк|air\\s+to\\s+(?:open|close)|рычаг${W}*\\s+обратн|инициализац|tissin|samson`, 'gi')
   }];
   // приборы, для которых шаблона формы пока нет: узнаём, чтобы не подсунуть чужую модель
   const OTHER = [
@@ -355,7 +360,18 @@
       r = findPage(pages, /длина\s+вставной\s+трубки[\s\S]{0,160}?\n\s*(\d{3})\s+\d+/i); if (r) c.Lp = { v: num(r.m[1]), src: `${pageTag(doc, r.i)}: «Длина вставной трубки … ${r.m[1]} мм» (наименьшая из таблицы)` };
       return c;
     },
-    'termopreobrazovatel'(doc, pages) { return consTermop(doc, pages); }
+    'termopreobrazovatel'(doc, pages) { return consTermop(doc, pages); },
+    'klapan-pozicioner'(doc, pages) {
+      const c = {}, all = low(pages.join('\n'));
+      // действие привода — только если в тексте одно из двух (в руководстве позиционера часто описаны оба)
+      const open = /air\s*to\s*open|воздух[а-яё]*\s+открыва|нормально[\s-]+закрыт/i, close = /air\s*to\s*close|воздух[а-яё]*\s+закрыва|нормально[\s-]+открыт/i;
+      const o = open.test(all), z = close.test(all);
+      if (o !== z) { const r = findPage(pages, o ? open : close); if (r) c.act = cv(doc, r, o ? 0 : 1); }
+      let r = findPage(pages, /дисплей|жки|жк-индикатор|lcd|display/i); if (r) c.ind = cv(doc, r, 1);
+      r = findPage(pages, /(?:кабельн[а-яё]*\s+ввод|электрическ[а-яё]*\s+(?:присоедин|подключ)|электрика|conduit)[^\n]{0,60}?([MМ]\s?20(?:\s?[×xх]\s?1[.,]5)?|1\/2\s?[–-]?\s?(?:14\s?)?NPT|½\s?NPT)/i);
+      if (r) c.vvod = cv(doc, r, /20/.test(r.m[1]) && !/npt/i.test(r.m[1]) ? 'M20×1,5' : '1/2–14 NPT');
+      return c;
+    }
   };
 
   /* ---------- ультразвуковой расходомер ---------- */
@@ -504,7 +520,31 @@
     r = findPage(pages, /сопротивлени[а-яё]*\s+(?:линии|проводов|соединительн)|(?:2|двух)\s*-?\s*проводн/i); if (r) f.faults.line = src(doc, r);
     return f;
   }
-  const EXTRACT = { 'pdt-koplanarnyj': (d, p, t) => extract(d, p, t), 'datchik-davleniya': (d, p, t) => extract(d, p, t), 'rashodomer-uz': extractUz, 'rashodomer-vihr': extractVihr, 'rashodomer-termo': extractTermo, 'gazoanalizator': extractGaz, 'termopreobrazovatel': extractTermop };
+  /* ---------- регулирующий клапан с позиционером ---------- */
+  const BAR = { 'бар': 1, 'bar': 1, 'мпа': 10, 'mpa': 10, 'кпа': 0.01, 'kpa': 0.01, 'psi': 0.0689476 };
+  function extractKlapan(doc, pages) {
+    const f = { faults: {} };
+    // давление питания: диапазон «1,4…7 бар», «0,14–0,7 МПа», иначе «максимум 10,0 бар»
+    const key = /давлени[а-яё]*\s+питани|воздух[а-яё]*\s+питани|supply\s+pressure|питани[а-яё]*\s+воздух/i;
+    let r = findLine(pages, key, /(\d+[.,]?\d*)\s*(?:…|\.\.\.|–|—|-|до)\s*(\d+[.,]?\d*)\s*(бар|bar|МПа|MPa|кПа|kPa|psi)(?![а-яёa-z])/i, null, 2);
+    if (r) { const k = BAR[low(r.m[3])], a = num(r.m[1]) * k, b = num(r.m[2]) * k; if (b > a && b <= 16) f.psup = { min: +a.toFixed(2), max: +b.toFixed(2), src: `${pageTag(doc, r.i)}: «${r.line}»` }; }
+    if (!f.psup) { r = findLine(pages, key, /максим[а-яё]*\s+(\d+[.,]?\d*)\s*(бар|bar|МПа|MPa)/i, null, 2); if (r) { const b = num(r.m[1]) * BAR[low(r.m[2])]; if (b > 0 && b <= 16) f.psup = { min: null, max: b, src: `${pageTag(doc, r.i)}: «${r.line}»` }; } }
+    // ход штока: «Ход: линейный 6,5–606 мм», «от 3,6 до 30 мм»
+    r = findLine(pages, /(?<![а-яё])ход(?:а|ом|у)?(?![а-яё])|travel|stroke/i, /(\d+[.,]?\d*)\s*(?:…|\.\.\.|–|—|-|до)\s*(\d+[.,]?\d*)\s*мм/i);
+    if (r) { const a = num(r.m[1]), b = num(r.m[2]); if (b > a && b < 2000) f.stroke = { min: a, max: b, src: `${pageTag(doc, r.i)}: «${r.line}»` }; }
+    r = findPage(pages, /4\s*(?:…|\.\.\.|–|—|-)\s*20\s*(?:мА|mA)/i); if (r) f.input = { src: src(doc, r) };
+    r = findPage(pages, /(3[.,]\d{1,2})\s*мА\s+для\s+работы/i) || findPage(pages, /без\s+перезапуска[^\n]{0,40}?(3[.,]\d{1,2})\s*мА/i) || findPage(pages, /(?:ниже|меньше)\s+(3[.,]\d{1,2})\s*мА/i);
+    if (r) { const v = num(r.m[1]); if (v >= 3 && v < 4) f.imin = { v, src: src(doc, r) }; }
+    r = findPage(pages, /сравнива[а-яё]+[^\n]{0,40}ход|сопло[\s-]+заслонк|заслонк[а-яё]*[\s-]+сопл|датчик[а-яё]*\s+холла|i\/p[\s-]*преобразовател|электропневматическ[а-яё]+\s+(?:позиционер|преобразовател)/i); if (r) f.principle = { src: 'Принцип в документе: ' + src(doc, r) };
+    r = findPage(pages, /равнопроцентн|equal\s+percentage/i); if (r) f.chars = { src: src(doc, r) };
+    r = findPage(pages, /негерметичн|утечк[а-яё]*\s+(?:воздух|в\s+привод|мембран)/i); if (r) f.faults.leak = src(doc, r);
+    r = findPage(pages, /привод\s+заблокирован|трени[ея]|заедани|сальник/i); if (r) f.faults.stick = src(doc, r);
+    r = findPage(pages, /нет\s+воздуха|supply\s+pressure\s+lo|мало\s+(?:воздуха|давлени)|недостаточн[а-яё]*\s+давлени/i); if (r) f.faults.noair = src(doc, r);
+    r = findPage(pages, /штифт|travel\s+sensor|шестерн[а-яё]*\s+потенциометр|рычаг[а-яё]*\s+(?:обратн|касает|не\s+должен)/i); if (r) f.faults.fb = src(doc, r);
+    r = findPage(pages, /w\s+слишком\s+мал|(?:ниже|меньше)\s+3[,.]\d\s*мА/i); if (r) f.faults.lowI = src(doc, r);
+    return f;
+  }
+  const EXTRACT = { 'pdt-koplanarnyj': (d, p, t) => extract(d, p, t), 'datchik-davleniya': (d, p, t) => extract(d, p, t), 'rashodomer-uz': extractUz, 'rashodomer-vihr': extractVihr, 'rashodomer-termo': extractTermo, 'gazoanalizator': extractGaz, 'termopreobrazovatel': extractTermop, 'klapan-pozicioner': extractKlapan };
 
   // числа из текста документа со страницами — датчики давления и разности давлений
   const NOTURL = /атмосферн|перегрузк|статическ|разрушающ|минус\s+\d|в\s+линии|line\s+pressure|%\s*(?:(?:от|of)\s+)?(?:впи|url)|\burl\s*\/|accuracy|static pressure|погрешн|влияни/i;   // это не верхний предел измерений («±0,05 % ВПИ / 1000 фунтов… для давления в линии»)
@@ -623,7 +663,8 @@
     lugs: () => 'проушины', stop: () => 'стопорный винт', capk: v => v ? 'крышка сенсора' : 'насадка', conn: v => ['штуцер с резьбой', 'NPT', 'фланец с мембраной'][v], hous: v => v ? 'корпус с разъёмом' : 'двухкамерный корпус',
     ind: () => 'индикатор', ins: v => v ? 'встраиваемый датчик' : 'врезной датчик', Lp: v => `датчик ${v} мм`,
     vid: v => v ? 'термопара (ТП)' : 'термосопротивление (ТС)', ts: v => ['Pt100', 'Pt1000', '100М'][v], nw: v => `${v}-проводная схема`, tc: v => `тип ${['K', 'N', 'J'][v]}`,
-    gv: v => ['гильза резьбовая', 'гильза приварная', 'гильза фланцевая'][v], ip: () => 'преобразователь в головке'
+    gv: v => ['гильза резьбовая', 'гильза приварная', 'гильза фланцевая'][v], ip: () => 'преобразователь в головке',
+    act: v => v ? 'НО — воздух закрывает' : 'НЗ — воздух открывает', vvod: v => `ввод ${v}`
   };
   function summary(a) {
     if (!a || !a.found) return [];
@@ -656,6 +697,11 @@
       if (f.lrv) out.push(`шкала ${fmt(f.lrv.v)}…${fmt(f.urv.v)} °C`);
       if (f.alarm) out.push(`авария ${fmt(f.alarm.lo, 2)} / ${fmt(f.alarm.hi, 2)} мА`);
       if (f.damp) out.push(`демпфирование ${fmt(f.damp.v)} с`);
+    } else if (a.template === 'klapan-pozicioner') {
+      if (f.principle) out.push('принцип позиционера');
+      if (f.psup) out.push(f.psup.min !== null ? `питание ${fmt(f.psup.min)}–${fmt(f.psup.max)} бар` : `питание до ${fmt(f.psup.max)} бар`);
+      if (f.stroke) out.push(`ход ${fmt(f.stroke.min)}–${fmt(f.stroke.max)} мм`);
+      if (f.imin) out.push(`мин. ток ${fmt(f.imin.v, 1)} мА`);
     } else if (a.template === 'gazoanalizator') {
       if (f.sensors.length) out.push('сенсоры: ' + f.sensors.map(i => SENS[i]).join(', '));
       if (f.range) out.push(`диапазон 0–${fmt(f.range.hi)} ${f.range.unit}`);
@@ -738,6 +784,21 @@
         tau: { v: 30, src: 'постоянная времени гильзы 30 с — типовое, не проверено (зависит от гильзы, среды и скорости потока)' }
       }
     });
+    if (a.template === 'klapan-pozicioner') {
+      // давление питания: из документа — диапазон; рабочее на стенде — 2 бар в его пределах (своё — по манометру)
+      if (f.psup) { const v = Math.min(f.psup.max, Math.max(f.psup.min ?? 0.5, 2)); base.values.psup = { v, src: `${f.psup.src} — допустимый диапазон; ${fmt(v)} бар — рабочее на стенде, своё по манометру` }; }
+      return Object.assign(base, {
+        isa: 'ZC (предложение, в документе не указан)',
+        signal: {
+          principle: f.principle || { src: 'принцип позиционера в тексте не найден — по шаблону, не проверено' },
+          psup: f.psup || { min: null, max: null, src: 'давление питания 2 бар — ' + NV },
+          stroke: f.stroke || { src: 'ход 20 мм — ' + NV },
+          input: f.input || { src: 'вход 4–20 мА — ' + NV },
+          imin: f.imin || { v: 3.8, src: 'минимальный ток 3,8 мА — ' + NV },
+          chars: f.chars || { src: 'характеристики клапана — ' + NV }
+        }
+      });
+    }
     if (a.template === 'gazoanalizator') {
       const sensorDef = f.sensors.length ? f.sensors[0] : 0;
       if (f.sensors.length) base.values.sensor = { v: sensorDef, src: 'сенсоры в документе: ' + f.sensors.map(i => SENS[i]).join(', ') };
