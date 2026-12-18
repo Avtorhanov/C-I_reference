@@ -1,5 +1,7 @@
 // Снимки 3D-стенда: общий вид, разрез, разнесённый вид — для перепадчика Rosemount 3051CD и датчика давления.
-// node tools/detali/snimki.mjs --out docs/3d-snimki --prefix stalo [--port 8765]
+// node tools/detali/snimki.mjs --out docs/3d-snimki --prefix stalo [--port 8765] [--only pdt]
+// Любой прибор по тексту документа (как создаёт справочник): --doc "uz::KROHNE UFM 3030::Ультразвуковой расходомер …[::rashodomer-uz]" (шаблон — если вид не узнан; можно несколько раз;
+// с --doc снимаются только они).
 // Сервер — python3 -m http.server в корне репозитория (запускается сам), service worker заблокирован,
 // Chromium с программным WebGL (swiftshader). Пишет треугольники, кадры в секунду и ошибки консоли в <out>/<prefix>.json.
 import { createRequire } from 'node:module';
@@ -22,6 +24,18 @@ vm.runInNewContext(readFileSync(path.join(ROOT, 'js/model3d/analiz.js'), 'utf8')
 const M3 = ctx.window.Model3D;
 const a = M3.analyze({ id: 'doc-pt', name: 'Датчик давления Метран-150', kind: 'text', pages: ['Датчики давления Метран-150. Датчик избыточного давления, штуцер M20x1,5. Индикатор ЖКИ. Корпус электроники двухкамерный.'] });
 const pt = M3.buildModel(a); pt.id = 'u-snimok-pt';
+const models = [pt];
+let DEVS = [{ key: 'pdt', url: '3d.html?pribor=rosemount-3051cd' }, { key: 'pt', url: '3d.html?model=' + pt.id }];
+const docs = process.argv.flatMap((x, i) => x === '--doc' ? [process.argv[i + 1]] : []);
+if (docs.length) DEVS = docs.map(d => {
+  const [key, name, text, force] = d.split('::');
+  const a = M3.analyze({ id: 'doc-' + key, name, kind: 'text', pages: [text || name] }, force || undefined);
+  if (!a.ok) throw new Error(key + ': ' + a.why);
+  const m = M3.buildModel(a);
+  m.id = 'u-snimok-' + key; models.push(m);
+  console.log(key, '→ шаблон', m.template);
+  return { key, url: '3d.html?model=' + m.id };
+});
 
 const srv = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
 await new Promise(r => setTimeout(r, 800));
@@ -29,10 +43,10 @@ mkdirSync(OUT, { recursive: true });
 const report = { date: new Date().toISOString(), items: [] };
 const browser = await pw.chromium.launch({ args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
 try {
-  for (const dev of [{ key: 'pdt', url: '3d.html?pribor=rosemount-3051cd' }, { key: 'pt', url: '3d.html?model=' + pt.id }]) {
+  for (const dev of DEVS) {
     if (only && only !== dev.key) continue;
     const ctxB = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, serviceWorkers: 'block' });
-    await ctxB.addInitScript(m => { try { localStorage.setItem('toir-3d-modeli', JSON.stringify([m])); } catch (e) {} }, pt);
+    await ctxB.addInitScript(m => { try { localStorage.setItem('toir-3d-modeli', JSON.stringify(m)); } catch (e) {} }, models);
     const page = await ctxB.newPage();
     const errors = [];
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });

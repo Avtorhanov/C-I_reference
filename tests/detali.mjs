@@ -9,12 +9,12 @@ const ROOT = new URL('../', import.meta.url);
 const read = p => readFileSync(new URL(p, ROOT), 'utf8');
 // расчёты, которые понимает viewer.js (simFrame, makeFlow, setSim)
 const SIMS = new Set(['diaphragm', 'eqHandle', 'plugH', 'plugL', 'flow', 'lcd', 'glow', 'beam', 'ray', 'txA', 'txB', 'vprobe', 'fluidH', 'fluidL', 'lampOn', 'ecGlow', 'detMeas', 'detRef']);
-const TPL_DETALI = ['pdt-koplanarnyj', 'datchik-davleniya'];
-// варианты исполнения: каждая сборка проверяется во всех
-const VARIANTS = {
-  'pdt-koplanarnyj': [{ pe: 0, nv: 3 }, { pe: 1, nv: 5 }, { pe: 2, nv: 3 }, { pe: 0, nv: 5, Dp: 57, beta: 0.4 }, { pe: 1, nv: 3, Dp: 219, Dh: 120, Lh: 120 }],
-  'datchik-davleniya': [{ conn: 0, hous: 0, ind: 1, ng: 2 }, { conn: 1, hous: 0, ind: 0, ng: 1 }, { conn: 2, hous: 1 }, { conn: 0, hous: 1, Dp: 219 }]
-};
+// настройки сборок — по файлу на шаблон: tests/detali/<шаблон>.mjs (variants, need, faults, old)
+const CFG = {};
+for (const f of readdirSync(new URL('tests/detali/', ROOT)).filter(f => f.endsWith('.mjs')).sort())
+  CFG[f.replace(/\.mjs$/, '')] = (await import(new URL('tests/detali/' + f, ROOT))).default;
+const TPL_DETALI = Object.keys(CFG);
+const VARIANTS = Object.fromEntries(TPL_DETALI.map(t => [t, CFG[t].variants]));
 
 export async function run(ok, near, { M3, dev, tplOf, detIO }) {
   /* ---------- реестр, файлы, sw.js ---------- */
@@ -122,12 +122,12 @@ export async function run(ok, near, { M3, dev, tplOf, detIO }) {
       ok(`${tid} ${JSON.stringify(v)}: сборка ≤ 150 тыс. треугольников`, tri <= 150000, Math.round(tri));
     }
     // подвижные части и расчёт: неисправности и стенд двигают то, что есть в сборке
-    const need = tid === 'pdt-koplanarnyj' ? { diaphragm: 'cell', eqHandle: 'valve_eq', plugH: 'line_H', plugL: 'line_L', flow: 'pipe', lcd: 'lcd' } : { diaphragm: 'cell', plugH: 'line', flow: 'pipe', lcd: 'lcd' };
+    const need = CFG[tid].need || {};
     const miss = Object.entries(need).filter(([s, p]) => !(simPicks[s] && simPicks[s].has(p))).map(([s, p]) => `${s}→${p}`);
-    ok(`${tid}: подвижные части связаны с расчётом (прогиб, уравнительный, засоры, поток, индикатор)`, !miss.length, miss);
-    const fx = { clog_H: tid === 'pdt-koplanarnyj' ? 'plugH' : 'plugH', clog_L: 'plugL', eq_open: 'eqHandle' };
+    ok(`${tid}: подвижные части связаны с расчётом (${Object.keys(need).join(', ')})`, !miss.length, miss);
+    const fx = CFG[tid].faults || {};
     const fmiss = tpl.faults.filter(f => fx[f.id]).filter(f => !f.parts.some(p => simPicks[fx[f.id]] && simPicks[fx[f.id]].has(p))).map(f => f.id);
-    ok(`${tid}: неисправности засора и уравнительного указывают на подвижную часть`, !fmiss.length, fmiss);
+    ok(`${tid}: неисправности (${Object.keys(fx).join(', ') || '—'}) указывают на подвижную часть`, !fmiss.length, fmiss);
     // описания: у всех деталей шаблона есть название; подписи по рисункам — docKey из деталей
     const meta = partsMeta(tpl, lib);
     ok(`${tid}: у деталей шаблона есть названия и подписи`, meta.every(m => m.name && m.name !== m.id || /\./.test(m.id) === false) && meta.filter(m => m.label).length >= 8, meta.filter(m => !m.name).map(m => m.id));
@@ -158,10 +158,7 @@ export async function run(ok, near, { M3, dev, tplOf, detIO }) {
   /* ---------- старые модели открываются ---------- */
   {
     // параметры шаблонов до 18.12: всё, что могли сохранить пользователь (toir-3d-<id>) и разбор документа (values), осталось
-    const old = {
-      'pdt-koplanarnyj': ['color', 'maker', 'model', 'A', 'B', 'C', 'Hf', 'Dm', 'Hm', 'Dh', 'Lh', 'Hman', 'Ll', 'Dp', 'pe', 'beta', 'conn', 'elec'],
-      'datchik-davleniya': ['conn', 'hous', 'ind', 'ng', 'color', 'maker', 'model', 'Dm', 'Hm', 'Dh', 'Lh', 'Hs', 'Dp']
-    };
+    const old = Object.fromEntries(TPL_DETALI.filter(t => CFG[t].old).map(t => [t, CFG[t].old]));
     for (const [tid, ids] of Object.entries(old)) {
       const have = new Set(tplOf(tid).params.map(p => p.id));
       ok(`${tid}: параметры прежних моделей на месте (сохранённые размеры и значения из документа применяются)`, ids.every(x => have.has(x)), ids.filter(x => !have.has(x)));
@@ -173,7 +170,7 @@ export async function run(ok, near, { M3, dev, tplOf, detIO }) {
     let fine = true; try { resolve(t, templateScope(t, vals, { k: 0 }), lib); } catch (e) { fine = String(e); }
     ok('встроенная модель 3051CD собирается из деталей', fine === true, fine);
     // шаблоны старого формата (parts из примитивов) не тронуты и описывают свои детали без библиотеки
-    for (const tid of ['rashodomer-uz', 'rashodomer-vihr', 'rashodomer-termo', 'gazoanalizator']) {
+    for (const tid of ['rashodomer-uz', 'rashodomer-vihr', 'rashodomer-termo', 'gazoanalizator'].filter(t => !CFG[t])) {
       const tt = tplOf(tid);
       ok(`${tid}: старый формат (parts) — детали без библиотеки`, !tt.assembly && allPicks(tt, {}).size > 3);
     }
