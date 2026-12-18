@@ -1,0 +1,19 @@
+{
+ "date": "2026-12-18T15:36:07.623Z",
+ "items": [
+  {
+   "device": "pdt",
+   "triangles": 40284,
+   "trianglesExploded": 40284,
+   "fps": 52.7,
+   "errors": []
+  },
+  {
+   "device": "pt",
+   "triangles": 23670,
+   "trianglesExploded": 23670,
+   "fps": 59.6,
+   "errors": []
+  }
+ ]
+}

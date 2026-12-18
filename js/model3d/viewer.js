@@ -19,11 +19,26 @@
  *  - build(tpl, values, { names }) — names: деталь → { name, src } из рисунков документа (подписи и сведения по документу).
  * Анимации: поток (через одно или несколько отверстий, вокруг осредняющей трубки, вихревая дорожка Кармана),
  * ультразвуковые импульсы по лучам (beam), газ снаружи и внутри сенсора (gas), ИК-луч (ray), нагрев элемента (glow).
+ * С 18.12 — библиотека деталей (js/model3d/detali.js, detali/*): шаблон с полем «assembly» собирается из деталей по портам,
+ * у каждой части детали своя запись (pick — деталь шаблона из «as»), подвижные части (moves) — те же расчёты (sim).
+ * Картинка: освещение окружения (RoomEnvironment + PMREM), MeshPhysicalMaterial, мягкая тень под прибором, контур
+ * выбранной детали (OutlinePass). Облегчённый режим (слабое устройство, ?lite=1 или мало кадров) — без контура,
+ * MeshStandardMaterial и меньший буфер.
+ * Режим «Схема» (setScheme): та же сцена, те же детали и тот же расчёт, но ортографическая камера строго по оси (вид спереди,
+ * сбоку или сверху — scheme.view шаблона), сечение по средней плоскости (scheme.cut), плоская заливка по виду материала
+ * со штриховкой среза, контуры деталей (рёбра EdgesGeometry ~25° и линия сечения) и подписи с выносками на светлом фоне.
+ * Детали из scheme.hide на схеме не показываются, из scheme.show — видны целиком, без сечения.
  * Приёмы просмотра (разнесённый вид, разрез, рентген, подписи) — по мотивам machine-skill (MIT, AirsupHQ),
  * код свой. three.js r170 лежит в js/vendor/three — без сети. */
 import * as THREE from '../vendor/three/three.module.min.js';
 import { OrbitControls } from '../vendor/three/OrbitControls.js';
+import { RoomEnvironment } from '../vendor/three/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from '../vendor/three/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from '../vendor/three/jsm/postprocessing/RenderPass.js';
+import { OutlinePass } from '../vendor/three/jsm/postprocessing/OutlinePass.js';
+import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
 import { dpProfile, dpLoss, VENA_D } from './sim/raschet.js';
+import { resolve, geometryOf, pickOf, templateScope } from './detali.js';
 
 /* Единая палитра всех шаблонов (17.12): по цвету видно, что это за часть, в любом приборе.
  * среда — голубой; давление выше («+») — оранжевый, ниже («−») — синий; металл — серый; чувствительный элемент — янтарный;
@@ -35,25 +50,28 @@ export const PAL = {
   select: 0x39c6ff, fault: 0xff3b2f, focus: 0xf0a24a
 };
 const css = h => '#' + h.toString(16).padStart(6, '0');
+// подвижные части показывающего манометра (js/model3d/detali: trubka-burdona, silfon, peredatochnyj-mekhanizm, cifferblat-strelka)
+const GAUGE_SIMS = new Set(['gaugeTube', 'gaugeBellows', 'gaugeLink', 'gaugeSector', 'gaugeNeedle']);
 
 const MATS = {
-  steel:    { color: 0xa9b4c2, metalness: 0.55, roughness: 0.38 },
-  steelHi:  { color: 0xd8e0ea, metalness: 0.7,  roughness: 0.25 },
-  cast:     { color: 0xb8c0c9, metalness: 0.45, roughness: 0.55 },
-  pipe:     { color: 0x6f7c8c, metalness: 0.45, roughness: 0.5 },
-  paint:    { color: 0x3d6fa8, metalness: 0.2,  roughness: 0.45 },
+  steel:    { color: 0xb3bdc9, metalness: 0.8,  roughness: 0.34 },
+  steelHi:  { color: 0xdfe5ec, metalness: 0.9,  roughness: 0.2 },
+  cast:     { color: 0xb9c0c8, metalness: 0.65, roughness: 0.52 },
+  pipe:     { color: 0x7d8896, metalness: 0.6,  roughness: 0.48 },
+  paint:    { color: 0x3d6fa8, metalness: 0.15, roughness: 0.42 },
   handle:   { color: 0x2b3440, metalness: 0.3,  roughness: 0.5 },
   handleEq: { color: 0xd9a33a, metalness: 0.3,  roughness: 0.45 },
-  black:    { color: 0x1d232b, metalness: 0.1,  roughness: 0.7 },
+  black:    { color: 0x23282f, metalness: 0.1,  roughness: 0.6 },
   rubber:   { color: 0x15191e, metalness: 0,    roughness: 0.9 },
-  plastic:  { color: 0x2f3946, metalness: 0.05, roughness: 0.65 },
-  brass:    { color: 0xc9a24a, metalness: 0.8,  roughness: 0.3 },
-  pcb:      { color: PAL.electronics, metalness: 0.1, roughness: 0.6 },
+  plastic:  { color: 0x2f3946, metalness: 0.05, roughness: 0.6 },
+  ptfe:     { color: 0xf1efe8, metalness: 0,    roughness: 0.55 },
+  brass:    { color: 0xd2ad55, metalness: 0.9,  roughness: 0.28 },
+  pcb:      { color: PAL.electronics, metalness: 0.1, roughness: 0.55 },
   lcd:      { color: 0xffffff, metalness: 0,    roughness: 0.9 },
-  label:    { color: 0xe9eef5, metalness: 0.1,  roughness: 0.6 },
+  label:    { color: 0xe9eef5, metalness: 0.2,  roughness: 0.5 },
   arrow:    { color: 0xd9342b, metalness: 0.1,  roughness: 0.5 },
-  glass:    { color: 0x9fc6ff, metalness: 0,    roughness: 0.05, transparent: true, opacity: 0.22 },
-  cell:     { color: 0xe7e2d6, metalness: 0.1,  roughness: 0.5 },
+  glass:    { color: 0xc9defa, metalness: 0,    roughness: 0.04, transparent: true, opacity: 0.2 },
+  cell:     { color: 0xe7e2d6, metalness: 0.05, roughness: 0.45 },
   oil:      { color: PAL.oil, metalness: 0,    roughness: 0.4, emissive: 0x4a2a05 },
   oilFill:  { color: PAL.oil, metalness: 0,    roughness: 0.3, emissive: 0x3a2004, transparent: true, opacity: 0.38 },
   sense:    { color: PAL.sense, metalness: 0.45, roughness: 0.3, emissive: 0x3a2a00 },
@@ -74,6 +92,21 @@ const MATS = {
   led:      { color: PAL.signal, metalness: 0,    roughness: 0.4, emissive: 0x1c7a3c },
   electrolyte: { color: 0xd9b25c, metalness: 0, roughness: 0.3, transparent: true, opacity: 0.45 }
 };
+// добавки MeshPhysicalMaterial: лак на окрашенном литье, блик стекла и керамики
+const PHYS = {
+  paint: { clearcoat: 0.55, clearcoatRoughness: 0.28 },
+  glass: { ior: 1.5, specularIntensity: 1, clearcoat: 1, clearcoatRoughness: 0.02 },
+  cell: { clearcoat: 0.4, clearcoatRoughness: 0.3 },
+  label: { clearcoat: 0.3, clearcoatRoughness: 0.4 },
+  handleEq: { clearcoat: 0.5, clearcoatRoughness: 0.3 },
+  black: { clearcoat: 0.15, clearcoatRoughness: 0.6 }
+};
+// облегчённый режим: ?lite=1, toir-3d-lite в хранилище, мало ядер или памяти; при малом числе кадров включается сам
+function liteWanted() {
+  try { if (/[?&]lite=1/.test(location.search) || localStorage.getItem('toir-3d-lite') === '1') return true; } catch (e) {}
+  const n = navigator.hardwareConcurrency || 8, mem = navigator.deviceMemory || 8;
+  return n <= 4 || mem <= 2;
+}
 // цвета корпуса (параметр шаблона «paint»): номер — как в выборе на вкладке «Размеры»
 export const PAINTS = [[0x2f62b0, 'синий'], [0xe0b02a, 'жёлтый'], [0xbfc7d0, 'серый металл'], [0xb63a32, 'красный'], [0x3f8a55, 'зелёный'], [0x2a2f36, 'чёрный'], [0xe0782a, 'оранжевый'], [0xe6eaee, 'белый']];
 
@@ -89,16 +122,48 @@ export function boff(k, n, zc) {
 
 export function createViewer({ canvas, labels }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  let lite = liteWanted();
   // Ограничение размера буфера сохраняет чёткость на телефоне без 4K-буфера на планшете.
-  const pixelRatio = (w, h) => Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2400000 / Math.max(1, w * h)));
+  const pixelRatio = (w, h) => Math.min(window.devicePixelRatio || 1, lite ? 1.5 : 2, Math.sqrt((lite ? 1400000 : 2400000) / Math.max(1, w * h)));
   renderer.localClippingEnabled = true;
+  renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1.05;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(35, 1, 1, 10000);
+  // «Схема»: своя ортографическая камера (сдвиг и масштаб без вращения); cam — та, которой рисуем сейчас
+  const ocam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10000);
+  let cam = camera;
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true; controls.dampingFactor = 0.12; controls.rotateSpeed = 0.8;
-  scene.add(new THREE.HemisphereLight(0xdfeaff, 0x1a2230, 1.6));
-  const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(300, 500, 400); scene.add(key);
-  const rim = new THREE.DirectionalLight(0x88aaff, 0.9); rim.position.set(-400, 200, -300); scene.add(rim);
+  // освещение окружения: комната RoomEnvironment → PMREM (один раз), плюс ключевой и контровой свет
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture; pmrem.dispose();
+  scene.environmentIntensity = 0.85;
+  scene.add(new THREE.HemisphereLight(0xdfeaff, 0x1a2230, 0.55));
+  const key = new THREE.DirectionalLight(0xffffff, 1.7); key.position.set(300, 500, 400); scene.add(key);
+  const rim = new THREE.DirectionalLight(0x9ab8ff, 0.7); rim.position.set(-400, 200, -300); scene.add(rim);
+  // мягкая тень под прибором: пятно с размытыми краями по следу сборки (дёшево: одна плоскость)
+  const shadow = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 4, 64, 64, 64);
+    gr.addColorStop(0, 'rgba(0,0,0,0.55)'); gr.addColorStop(0.55, 'rgba(0,0,0,0.25)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+    const t = new THREE.CanvasTexture(c);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false }));
+    m.renderOrder = -1; m.userData.noPick = true; scene.add(m); return { m, y0: 0, y1: 0 };
+  })();
+  // контур выбранной детали: постобработка включается только пока деталь выбрана (и не в облегчённом режиме)
+  let composer = null, outline = null;
+  function ensureComposer() {
+    if (composer) return composer;
+    composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    outline = new OutlinePass(new THREE.Vector2(canvas.clientWidth || 1, canvas.clientHeight || 1), scene, camera);
+    outline.visibleEdgeColor.setHex(PAL.select); outline.hiddenEdgeColor.setHex(0x1d5f80);
+    outline.edgeStrength = 4; outline.edgeThickness = 1.2; outline.edgeGlow = 0;
+    composer.addPass(outline); composer.addPass(new OutputPass());
+    composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(canvas.clientWidth || 1, canvas.clientHeight || 1);
+    return composer;
+  }
 
   const cutPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0.5);   // оставляет z ≤ 0,5: передняя половина снята
   const root = new THREE.Group(); scene.add(root);
@@ -109,8 +174,11 @@ export function createViewer({ canvas, labels }) {
   let lcdCanvas = null, lcdTex = null, lcdText = '', lcdMax = 4;
   let flow = null, flowSpeed = 0, defl = 0, eqOpen = false, plugs = { H: false, L: false };
   let beams = [], gas = null, rays = [], vort = null;
-  let curValues = {}, curTpl = null, paintHex = null, docNames = {};
+  let curValues = {}, curTpl = null, paintHex = null, docNames = {}, assembly = [];
   const S = { beams: [], gasOut: 0, gasIn: 0, ir: 1, heat: 0, vortexF: 0, clog: 0 };   // состояние анимаций от стенда
+  // подвижные части деталей по именам расчёта (18.12, регулирующий клапан): setSim({ mv: { stroke: 0…1, … } }) —
+  // ход штока, поворот рычага и стрелок, сжатие пружин, прогиб мембраны, поток по пути (kind slide/turn/squash/bulge/stream)
+  const MV = {};
   let home = null;
   // принцип работы (17.12): шаг из tpl.principle — детали в фокусе (остальное почти прозрачно), метки, график давления
   let prin = null, prinRaw = null, lastSc = null;
@@ -129,13 +197,7 @@ export function createViewer({ canvas, labels }) {
   const V0 = new THREE.Vector3();
 
   /* ---------- сборка из шаблона ---------- */
-  function scopeOf(tpl, values) {
-    const sc = {};
-    for (const p of tpl.params) if (!p.text) sc[p.id] = Number(values[p.id] ?? p.def);
-    sc.Math = Math; sc.PI = Math.PI; sc.boff = boff; sc.k = 0;
-    for (const [k, e] of Object.entries(tpl.vars || {})) sc[k] = ev(e, sc);
-    return sc;
-  }
+  function scopeOf(tpl, values) { return templateScope(tpl, values, { boff, k: 0 }); }
   function ev(x, sc) {
     if (typeof x === 'number') return x;
     if (typeof x === 'boolean') return x ? 1 : 0;
@@ -155,12 +217,13 @@ export function createViewer({ canvas, labels }) {
   function material(name) {
     const base = Object.assign({}, MATS[name] || MATS.steel);
     if (name === 'paint' && paintHex !== null) { base.color = paintHex; if (paintHex === PAINTS[2][0]) { base.metalness = 0.55; base.roughness = 0.4; } }
-    const m = new THREE.MeshStandardMaterial(base);
+    const m = lite ? new THREE.MeshStandardMaterial(base) : new THREE.MeshPhysicalMaterial(Object.assign(base, PHYS[name] || {}));
     if (name === 'lcd') {
       if (!lcdCanvas) { lcdCanvas = document.createElement('canvas'); lcdCanvas.width = 256; lcdCanvas.height = 150; lcdTex = new THREE.CanvasTexture(lcdCanvas); lcdTex.colorSpace = THREE.SRGBColorSpace; }
       m.map = lcdTex; m.emissive = new THREE.Color(0x223322); m.emissiveMap = lcdTex; m.emissiveIntensity = 0.6;
     }
     m.userData.base = { transparent: !!m.transparent, opacity: m.opacity, emissive: m.emissive.clone(), emissiveIntensity: m.emissiveIntensity };
+    m.userData.kind = MATS[name] ? name : 'steel';   // вид материала — для плоской заливки «Схемы»
     return m;
   }
   function orient(geo, axis) {
@@ -193,6 +256,35 @@ export function createViewer({ canvas, labels }) {
       g.fillText(s, W / 2, H * (i + 0.5) / lines.length);
     });
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+  /* шкала показывающего прибора на круге (CircleGeometry, uv по кругу): { lo, hi, unit, sweep — угол шкалы, град.,
+   * cls — класс точности (текст), title } — штрихи, числа, единица; круглые числа делений подбираются сами */
+  function dialTexture(d) {
+    const c = document.createElement('canvas'), W = 1024, cx = W / 2; c.width = c.height = W;
+    const g = c.getContext('2d'), lo = Number(d.lo) || 0, hi = Number(d.hi) > lo ? Number(d.hi) : lo + 1, sw = (Number(d.sweep) || 270) * Math.PI / 180;
+    g.fillStyle = '#f4f6f8'; g.fillRect(0, 0, W, W);
+    const span = hi - lo, raw = span / 8, p10 = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 2.5, 5, 10].map(k => k * p10).find(x => span / x <= 10) || 10 * p10, minor = /^2\.?5/.test(String(step / p10)) ? 5 : String(step / p10)[0] === '2' ? 4 : 5;
+    const ang = v => Math.PI / 2 + sw / 2 - sw * (v - lo) / span, R = W * 0.4;
+    g.strokeStyle = '#1b2026'; g.lineCap = 'butt';
+    g.lineWidth = 5; g.beginPath(); g.arc(cx, cx, R, -ang(lo), -ang(hi)); g.stroke();
+    // отметки — кратные цене деления, числа — кратные шагу (ноль шкалы −1,6…1,6 — на отметке с числом)
+    const dv = step / minor, i0 = Math.ceil(lo / dv - 1e-6), i1 = Math.floor(hi / dv + 1e-6);
+    for (let i = i0; i <= i1; i++) {
+      const v = i * dv, a = ang(v), j = ((i % minor) + minor) % minor, big = j === 0, mid = !big && minor % 2 === 0 && j === minor / 2, L = big ? 52 : mid ? 36 : 24;
+      g.lineWidth = big ? 7 : 3; g.beginPath(); g.moveTo(cx + R * Math.cos(a), cx - R * Math.sin(a)); g.lineTo(cx + (R - L) * Math.cos(a), cx - (R - L) * Math.sin(a)); g.stroke();
+      if (big) {
+        const t = String(+v.toFixed(6)).replace('.', ',');
+        g.fillStyle = '#1b2026'; g.font = `600 ${t.length > 4 ? 52 : 64}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(t, cx + (R - 100) * Math.cos(a), cx - (R - 100) * Math.sin(a));
+      }
+    }
+    g.fillStyle = '#1b2026'; g.textAlign = 'center';
+    g.font = '700 76px system-ui, -apple-system, Segoe UI, Roboto, sans-serif'; g.fillText(textOf(d.unit || ''), cx, cx + R * 0.42);
+    g.font = '500 44px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+    if (d.cls) g.fillText(textOf(d.cls), cx, cx + R * 0.66);
+    if (d.title) g.fillText(textOf(d.title).slice(0, 24), cx, cx - R * 0.34);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
   }
   // ось детали может быть выражением («housing == 1 ? 'y' : 'z'») — тогда вычисляется
   function axisOf(a, sc) {
@@ -344,25 +436,160 @@ export function createViewer({ canvas, labels }) {
     // kvars шаблона — переменные, зависящие от номера повтора k (высота луча, полухорда): пересчитываются на каждом k
     const setK = k => { sc.k = k; for (const [n, e] of Object.entries(tpl.kvars || {})) sc[n] = ev(e, sc); };
     setK(0);
-    for (const p of tpl.parts) {
+    for (const p of tpl.parts || []) {
       const reps = p.repeat !== undefined ? Math.max(0, Math.min(64, Math.round(ev(p.repeat, sc)))) : 1;
       for (let k = 0; k < reps; k++) { setK(k); buildPart(p, sc, named, reps > 1 ? '_' + k : ''); }
       setK(0);
     }
+    if (tpl.assembly && opts && opts.lib) buildAssembly(tpl, sc, opts.lib);
     if (!byPick.has(isolated)) isolated = null;
     if (!byPick.has(selected)) selected = null;
     autoExplode(tpl, sc);
     updateSlice();
     makeLabels();
     lastSc = sc; prin = prinRaw ? evalPrin(prinRaw) : null; makePins();
+    if (scheme) { schemeConfig(); schemeApply(); }
     applyLook(); drawLcd(lcdText || '');
+    if (scheme) { schemeCenter(); updateSlice(); }
     // сборка заметно поменялась (другое исполнение, отдельный конвертор) — камера отъезжает, чтобы всё влезло
     const rad = boxFor(explodeTo).getBoundingSphere(new THREE.Sphere()).radius;
     if (!home) { resize(); frame(0); }
     else if (isolated || lastRad && Math.abs(rad - lastRad) / lastRad > 0.06) frame(explodeTo, true, false);
     lastRad = rad;
+    placeShadow();
   }
-  let lastRad = 0;
+  let lastRad = 0, lookSet = null;
+  // тень: по рамке сборки в собранном и разнесённом виде
+  function placeShadow() {
+    const b0 = boxFor(0), b1 = boxFor(1);
+    if (b0.isEmpty()) { shadow.m.visible = false; return; }
+    const c = b0.getCenter(new THREE.Vector3()), sz = b0.getSize(new THREE.Vector3()), R = Math.max(sz.x, sz.z, sz.y * 0.35);
+    shadow.m.scale.set(Math.max(sz.x * 1.25, R * 0.6), 1, Math.max(sz.z * 1.6, R * 0.45));
+    shadow.m.position.set(c.x, b0.min.y - 0.6, c.z);
+    shadow.y0 = b0.min.y - 0.6; shadow.y1 = Math.min(b0.min.y, b1.isEmpty() ? b0.min.y : b1.min.y) - 0.6;
+  }
+  /* ---------- сборка из деталей (detali.js): экземпляр → части; часть = запись parts, как у деталей старого формата ---------- */
+  function buildAssembly(tpl, sc, lib) {
+    const insts = resolve(tpl, sc, lib);
+    assembly = insts;
+    // настройка потока — от первичного элемента (подвижная часть flow-element), иначе прямая труба
+    let flowCfg = { mode: 0 };
+    for (const inst of insts) for (const mv of inst.spec.moves || []) if (mv.kind === 'flow-element' && mv.flow) {
+      flowCfg = Object.fromEntries(Object.entries(mv.flow).map(([k, e]) => [k, ev(e, inst.P)]));
+    }
+    const P0 = new THREE.Vector3(), Q0 = new THREE.Quaternion(), S0 = new THREE.Vector3();
+    for (const inst of insts) {
+      const geos = geometryOf(inst);
+      inst.M.decompose(P0, Q0, S0);
+      for (const part of inst.spec.parts || []) {
+        const list = geos[part.id]; if (!list || !list.length) continue;
+        const pick = pickOf(inst.def, part.id), meta = Object.assign({}, part, (tpl.meta || {})[pick] || {});
+        const g = new THREE.Group(); g.position.copy(P0); g.quaternion.copy(Q0);
+        const ms = list.map(({ geo, mat, text, dial }) => {
+          const m = new THREE.Mesh(geo, material(mat));
+          if (text !== undefined) {
+            geo.computeBoundingBox(); const s = geo.boundingBox.getSize(new THREE.Vector3());
+            m.material.map = tagTexture(text, s.x, s.y); m.material.needsUpdate = true;
+          }
+          if (dial) { m.material.map = dialTexture(dial); m.material.needsUpdate = true; }   // шкала показывающего прибора (манометр)
+          if (geo.userData.double) m.userData.double = true;
+          return m;
+        });
+        const mv = (inst.spec.moves || []).find(x => x.part === part.id);
+        const sim = mv ? ((inst.def.sim || {})[mv.id] ?? mv.sim) : undefined;
+        let spin = null, spinAxis = null, mvg = null;
+        if (mv && mv.kind === 'rotate' && mv.pivot) {   // рукоятка: вращение вокруг своей оси через pivot
+          const pv = new THREE.Vector3(ev(mv.pivot[0], inst.P), ev(mv.pivot[1], inst.P), ev(mv.pivot[2], inst.P));
+          spin = new THREE.Group(); spin.position.copy(pv); spinAxis = mv.axis || 'z';
+          ms.forEach(m => { m.geometry.translate(-pv.x, -pv.y, -pv.z); spin.add(m); }); g.add(spin);
+        } else if (mv && WRAP_KINDS.has(mv.kind)) mvg = wrapMove(mv, inst, ms, g);
+        else ms.forEach(m => g.add(m));
+        // окно в корпусе (window/windowTop части — выражения от параметров детали; плоскости окна — в осях мира, как у старого формата)
+        const win = part.window !== undefined ? ev(part.window, inst.P) : 0, winTop = part.windowTop !== undefined ? ev(part.windowTop, inst.P) : null;
+        ms.forEach(m => { m.userData.pick = pick; m.userData.shell = !!part.shell; m.userData.win = win; m.userData.winTop = winTop; m.userData.cutaway = !!part.cutaway; });
+        root.add(g);
+        const ex = inst.explode.clone();
+        if (part.explode) ex.add(new THREE.Vector3(ev(part.explode[0], inst.P), ev(part.explode[1], inst.P), ev(part.explode[2], inst.P)).applyQuaternion(Q0));
+        const c = new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3()).sub(g.position);
+        // k — номер повтора экземпляра (путь УЗ расходомера): неисправность «pp#1», импульсы txA/txB по лучу k
+        const kk = inst.def.k !== undefined ? Math.round(ev(inst.def.k, sc)) : 0;
+        const rec = { id: inst.id + '.' + part.id, pick, k: kk, group: g, home: P0.clone(), ex, explicit: true, sim, shell: !!part.shell, cutaway: !!part.cutaway, win, winTop, meshes: ms, center: c, spin, spinAxis, inst: inst.id, part: part.id, mvg };
+        if (mv && mv.kind === 'bulge') rec.bulge = { amp: ev(mv.amp, inst.P), rin: ev(mv.rin, inst.P) };
+        if (mv && mv.kind === 'stream' && mv.path) makeStream(rec, mv, inst);
+        parts.push(rec);
+        if (!byPick.has(pick)) {
+          const dn = docNames[pick];
+          byPick.set(pick, { id: pick, name: dn ? dn.name : (meta.name || pick), info: (dn ? `По документу: «${dn.name}», ${dn.src}. ` : '') + (meta.info || ''), search: meta.search || '', label: !!meta.label, doc: dn || null, items: [], detail: inst.detail });
+        } else if (meta.label && !byPick.get(pick).label) byPick.get(pick).label = true;
+        byPick.get(pick).items.push(rec);
+        if (sim === 'flow') {
+          const cfg = Object.assign({}, flowCfg, inst.def.flow ? Object.fromEntries(Object.entries(inst.def.flow).map(([k, e]) => [k, ev(e, sc)])) : {});
+          makeFlow(g, ev(mv.r, inst.P), ev(mv.len, inst.P), cfg, sc);
+        }
+        if (sim === 'plugH' || sim === 'plugL') g.visible = false;
+        if (sim === 'glow' && !heatRec) heatRec = rec;
+        if (sim === 'vprobe') probeRec = rec;   // сенсор вихрей: вспышка на каждый вихрь (как у старого формата)
+        // ИК-луч: путь — в подвижной части детали (оси детали → мир)
+        if (sim === 'ray' && mv.path) rays.push({ rec, pts: mv.path.map(a => vec(a, inst.P).applyMatrix4(inst.M)), t: 0 });
+        // облако газа экземпляра (координаты шаблона, как cloud у деталей старого формата) — у первой части экземпляра
+        if (inst.def.cloud && !gas) makeGas(inst.def.cloud, sc, rec);
+        if (sim === 'txA' || sim === 'txB') txs[sim][kk] = rec;
+      }
+    }
+  }
+  /* подвижные части деталей (kind slide / turn / squash): части кладутся во вложенную группу, её двигает simFrame по MV[sim].
+   * slide — сдвиг по оси axis на len × значение; turn — поворот вокруг оси axis ('x'|'y'|'z') через pivot от a0 до a1 градусов;
+   * squash — пружина: длина вдоль axis от закреплённого конца pivot, L0 при 0, L0 + dL при 1. */
+  const WRAP_KINDS = new Set(['slide', 'turn', 'squash']);
+  function wrapMove(mv, inst, ms, g) {
+    const P = inst.P, e = x => ev(x, P), w = new THREE.Group();
+    const m = { kind: mv.kind, sim: (inst.def.sim || {})[mv.id] ?? mv.sim, g: w, v: null };
+    if (mv.kind === 'slide') { m.axis = new THREE.Vector3(...mv.axis.map(e)).normalize(); m.len = e(mv.len); ms.forEach(x => w.add(x)); }
+    else {
+      const pv = new THREE.Vector3(...mv.pivot.map(e)); w.position.copy(pv); m.ax = mv.axis || 'z';
+      ms.forEach(x => { x.geometry.translate(-pv.x, -pv.y, -pv.z); w.add(x); });
+      if (mv.kind === 'turn') { m.a0 = e(mv.a0 ?? 0) * Math.PI / 180; m.a1 = e(mv.a1 ?? 0) * Math.PI / 180; }
+      else { m.L0 = Math.max(1e-3, e(mv.L0)); m.dL = e(mv.dL); }
+    }
+    g.add(w); return m;
+  }
+  // поток по пути в осях детали: частицы бегут по кривой со скоростью по MV[sim] (0 — стоят и скрыты)
+  function makeStream(rec, mv, inst) {
+    const paths = (Array.isArray(mv.path[0][0]) ? mv.path : [mv.path]).map(pp => new THREE.CatmullRomCurve3(pp.map(a => vec(a, inst.P)), false, 'centripetal', 0.3));
+    const n = 70, rr = ev(mv.r ?? 4, inst.P), geo = new THREE.SphereGeometry(Math.max(1, ev(mv.dot ?? 1.6, inst.P)), 7, 5);
+    const mat = new THREE.MeshStandardMaterial({ color: PAL.medium, emissive: 0x0c3550, roughness: 0.4 });
+    mat.userData.base = { transparent: false, opacity: 1, emissive: mat.emissive.clone(), emissiveIntensity: 1 };
+    const m = new THREE.InstancedMesh(geo, mat, n); m.userData.noPick = true; m.frustumCulled = false; m.visible = false;
+    const list = []; for (let i = 0; i < n; i++) list.push({ c: i % paths.length, t: Math.random(), j: 0.8 + 0.4 * Math.random(), o: new THREE.Vector3((Math.random() - 0.5) * rr, (Math.random() - 0.5) * rr, -Math.random() * rr) });
+    rec.group.add(m);
+    rec.stream = { m, paths, list, sim: (inst.def.sim || {})[mv.id] ?? mv.sim };
+  }
+  function moveFrame(r, dt) {
+    const v = MV[r.mvg ? r.mvg.sim : r.sim];
+    if (r.mvg) {
+      const m = r.mvg, x = Number.isFinite(v) ? v : 0;
+      if (m.kind === 'slide') m.g.position.copy(m.axis).multiplyScalar(m.len * x);
+      else if (m.kind === 'turn') m.g.rotation[m.ax] = m.a0 + (m.a1 - m.a0) * x;
+      else m.g.scale[m.ax] = Math.max(0.05, (m.L0 + m.dL * x) / m.L0);
+    }
+    if (r.bulge) {   // мембрана: середина (под тарелкой, r < rin) смещается на amp × значение, к заделке — плавно до нуля
+      const g = (r.meshes.find(o => o.geometry.userData.base) || r.meshes[0]).geometry, base = g.userData.base; if (!base) return;
+      const pos = g.attributes.position, R = g.userData.r, c0 = g.userData.c || [0, 0, 0], d = r.bulge.amp * (Number.isFinite(v) ? v : 0);
+      const ax = g.userData.axis === 'y' ? 1 : g.userData.axis === 'z' ? 2 : 0, u = ax === 0 ? 1 : 0, w = ax === 2 ? 1 : 2;
+      for (let i = 0; i < pos.count; i++) {
+        const a = base[i * 3 + u] - c0[u], b = base[i * 3 + w] - c0[w], q = Math.hypot(a, b), k = q <= r.bulge.rin ? 1 : sm((R - q) / Math.max(1e-3, R - r.bulge.rin));
+        pos.array[i * 3 + ax] = base[i * 3 + ax] + d * k;
+      }
+      pos.needsUpdate = true; g.computeVertexNormals();
+    }
+    if (r.stream) {
+      const s = r.stream, sp = MV[s.sim] || 0, m4 = new THREE.Matrix4(), p = new THREE.Vector3();
+      s.m.visible = sp > 0.002;
+      if (!s.m.visible) return;
+      s.list.forEach((q, i) => { q.t = (q.t + dt * (0.12 + 0.6 * sp) * q.j) % 1; p.copy(s.paths[q.c].getPointAt(q.t)).add(q.o); m4.makeTranslation(p.x, p.y, p.z); s.m.setMatrixAt(i, m4); });
+      s.m.instanceMatrix.needsUpdate = true;
+    }
+  }
   function buildPart(p, sc, named, suffix) {
     if (p.when !== undefined && !ev(p.when, sc)) return;
     const pick = p.group || p.id;
@@ -430,7 +657,9 @@ export function createViewer({ canvas, labels }) {
     // В root есть и общие эффекты вне групп деталей. У InstancedMesh свои буферы.
     const resources = new Set();
     root.traverse(o => {
+      if (o.isLineSegments) { resources.add(o.geometry); return; }   // контуры «Схемы»; их материалы общие
       if (!o.isMesh) return;
+      for (const k of ['realMat', 'schemeMat']) if (o.userData[k]) resources.add(o.userData[k]);
       if (o.isInstancedMesh) resources.add(o);
       resources.add(o.geometry);
       resources.add(o.material);
@@ -439,7 +668,7 @@ export function createViewer({ canvas, labels }) {
     resources.forEach(r => r.dispose());
     faultRecs.clear();
     root.clear(); parts = []; byPick = new Map(); flow = null; beams = []; rays = []; gas = null; vort = null;
-    recirc = null; txs = { txA: [], txB: [] }; heatRec = null; probeRec = null;
+    recirc = null; txs = { txA: [], txB: [] }; heatRec = null; probeRec = null; assembly = [];
     if (labels) labels.innerHTML = '';
   }
   // поток: частицы идут по линиям тока. mode (выражение шаблона): 0 — прямая труба (ультразвук), 1 — через отверстия
@@ -549,8 +778,11 @@ export function createViewer({ canvas, labels }) {
   function makeLabels() {
     if (!labels) return;
     labels.innerHTML = '';
+    // scheme.labels шаблона — подписи «Схемы»: могут быть и у деталей без подписи в объёмном виде
+    const sl = new Set((curTpl && curTpl.scheme && curTpl.scheme.labels) || []);
     for (const p of byPick.values()) {
-      if (!p.label) continue;
+      p.schemeLabel = sl.has(p.id);
+      if (!p.label && !p.schemeLabel) continue;
       const d = document.createElement('button'); d.type = 'button'; d.className = 'lbl3d' + (p.doc ? ' doc' : ''); d.textContent = p.name; d.dataset.pick = p.id;
       d.addEventListener('click', e => { e.stopPropagation(); select(p.id); api.onPick && api.onPick(p.id); });
       labels.appendChild(d); p.el = d;
@@ -585,14 +817,17 @@ export function createViewer({ canvas, labels }) {
     if (!labels) return;
     labels.hidden = !showLabels;
     if (!showLabels) return;
-    const order = [...byPick.values()].filter(p => p.el).sort((a, b) => (b.id === selected) - (a.id === selected));
+    if (scheme) { placeLabelsScheme(w, h, placed); return; }
+    if (leadSvg) leadSvg.style.display = 'none';
+    for (const p of byPick.values()) if (p.el && !p.label) { p.el.hidden = true; if (p.lead) p.lead.style.display = 'none'; }   // только для «Схемы»
+    const order = [...byPick.values()].filter(p => p.el && p.label).sort((a, b) => (b.id === selected) - (a.id === selected));
     for (const p of order) {
       if (isolated) { p.el.hidden = true; continue; }
       const r = p.items[0];
       tmp.copy(r.center).add(r.group.position);
-      if ((cut || prin?.cut || r.cutaway) && tmp.z > cutPlane.constant + 40 && r.shell) { p.el.hidden = true; continue; }
+      if ((cut || prin?.cut || r.cutaway) && cutPlane.distanceToPoint(tmp) < -40 && r.shell) { p.el.hidden = true; continue; }
       if (prin && roleOf(p.id) !== 'focus' && selected !== p.id) { p.el.hidden = true; continue; }
-      tmp.project(camera);
+      tmp.project(cam);
       const off = tmp.z > 1 || Math.abs(tmp.x) > 1.05 || Math.abs(tmp.y) > 1.05;
       p.el.classList.toggle('on', selected === p.id);
       if (off) { p.el.hidden = true; continue; }
@@ -644,7 +879,7 @@ export function createViewer({ canvas, labels }) {
   function placePins(w, h, placed) {
     if (!prin || !pinsEl) return;
     for (const m of prin.marks) {
-      tmp.copy(m.v).project(camera);
+      tmp.copy(m.v).project(cam);
       if (tmp.z > 1 || Math.abs(tmp.x) > 1.02 || Math.abs(tmp.y) > 1.02) { m.el.hidden = true; continue; }
       // a: «l» — метка начинается у точки (вправо), «r» — кончается у точки, иначе по центру
       const x = (tmp.x + 1) / 2 * w, lw = m.el.offsetWidth || 70, lh = 22;
@@ -706,6 +941,8 @@ export function createViewer({ canvas, labels }) {
   const roleOf = pick => !prin ? 'all' : prin.focus.has(pick) ? 'focus' : prin.ctx.has(pick) ? 'ctx' : 'ghost';
   let slice = 0;
   function updateSlice() {
+    if (scheme) { schemePlane(); return; }
+    cutPlane.normal.set(0, 0, -1);
     // Ноль — ось прибора. Смещение относительно размеров текущей сборки.
     if (!cut || !slice || prin) { cutPlane.constant = 0.5; return; }
     const box = boxFor(explodeTo);
@@ -716,15 +953,18 @@ export function createViewer({ canvas, labels }) {
     for (const r of parts) {
       const role = roleOf(r.pick);
       r.group.visible = (!isolated || isolated === r.pick) &&
-        (r.sim !== 'plugH' || plugs.H) && (r.sim !== 'plugL' || plugs.L);
-      const win = !cutNow && !r.cutaway && r.win > 0 ? windowPlanes(r.win, r.winTop) : null;
+        (r.sim !== 'plugH' || plugs.H) && (r.sim !== 'plugL' || plugs.L) && !(scheme && scheme.hide.has(r.pick));
+      // в «Схеме» режутся все детали, кроме scheme.show; окон в корпусах нет — сечение и так открывает всё
+      const cutThis = scheme ? !scheme.show.has(r.pick) : cutNow || r.cutaway;
+      const win = !scheme && !cutNow && !r.cutaway && r.win > 0 ? windowPlanes(r.win, r.winTop) : null;
       r.group.traverse(o => {
+        if (o.isLineSegments) { o.material = schemeLineMat(o.userData.sec, cutThis && !o.userData.sec, o.parent && o.parent.material); return; }
         if (!o.isMesh) return;
         const m = o.material, b = m.userData.base;
-        m.clippingPlanes = cutNow || r.cutaway ? [cutPlane] : win;
+        m.clippingPlanes = cutThis ? [cutPlane] : win;
         m.clipIntersection = !!win;
-        m.side = cutNow || r.cutaway || win || o.userData.double || o.geometry.type === 'RingGeometry' || o.geometry.type === 'LatheGeometry' ? THREE.DoubleSide : THREE.FrontSide;
-        if (o.userData.noPick) { if (prin) m.clippingPlanes = null; m.needsUpdate = true; return; }   // частицы не гасятся; в «принципе» видны целиком
+        m.side = scheme || cutThis || win || o.userData.double || o.geometry.type === 'RingGeometry' || o.geometry.type === 'LatheGeometry' ? THREE.DoubleSide : THREE.FrontSide;
+        if (o.userData.noPick) { if (prin || scheme) m.clippingPlanes = null; m.needsUpdate = true; return; }   // частицы не гасятся; в «принципе» и «схеме» видны целиком
         const ghost = (xray && !isolated && r.shell) || role === 'ghost' || (role === 'ctx' && r.shell);
         const op = role === 'ghost' ? 0.06 : role === 'ctx' ? 0.2 : 0.14;
         m.transparent = ghost || b.transparent; m.opacity = ghost ? Math.min(op, b.opacity) : b.opacity; m.depthWrite = !ghost && !b.transparent;
@@ -766,9 +1006,11 @@ export function createViewer({ canvas, labels }) {
     return box;
   }
   function frame(t = explodeTo, anim = false, keepDir = false) {
+    if (scheme) { frameScheme(t, anim); return; }
     // рамка шага: своя (fit — участок трубы у диафрагмы) или по деталям в фокусе
     const pbox = prin ? (prin.fit ? prin.fit.clone() : boxOfPicks(prin.focus, t)) : null, usePrin = pbox && !pbox.isEmpty();
-    const box = usePrin ? pbox : isolated ? boxOfPicks(new Set([isolated]), t) : boxFor(t), s = box.getBoundingSphere(new THREE.Sphere());
+    const lbox = !usePrin && !isolated && lookSet ? boxOfPicks(lookSet, t) : null;
+    const box = usePrin ? pbox : isolated ? boxOfPicks(new Set([isolated]), t) : lbox && !lbox.isEmpty() ? lbox : boxFor(t), s = box.getBoundingSphere(new THREE.Sphere());
     // сверху ряд кнопок вида (или подпись шага), снизу ток: кадр строится по видимой части между ними
     if (!insetManual) autoInset();
     const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1, hv = Math.max(80, h - insetTop - insetBot), H2 = h + Math.abs(insetTop - insetBot);
@@ -793,10 +1035,11 @@ export function createViewer({ canvas, labels }) {
     controls.maxDistance = dist * 5;
     camera.near = Math.max(0.01, dist / 2000); camera.far = dist * 12; camera.updateProjectionMatrix();
     if (anim) camAnim = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: target, k: 0 };
-    else { camera.position.copy(pos); controls.target.copy(target); controls.update(); }
-    if (!keepDir && !usePrin && !isolated) home = { pos, target };
+    else { camAnim = null; camera.position.copy(pos); controls.target.copy(target); controls.update(); }
+    if (!keepDir && !usePrin && !isolated && !lookSet) home = { pos, target };
   }
   function camStep(dt) {
+    if (scheme) { schemeCamStep(dt); return; }
     if (!camAnim) return;
     camAnim.k = Math.min(1, camAnim.k + dt * 2.2);
     const e = camAnim.k * camAnim.k * (3 - 2 * camAnim.k);
@@ -823,16 +1066,19 @@ export function createViewer({ canvas, labels }) {
     if ('plugL' in s) plugs.L = s.plugL;
     if ('flow' in s) flowSpeed = s.flow;
     if ('lcd' in s && s.lcd !== lcdText) { lcdText = s.lcd; drawLcd(s.lcd); }
-    for (const k of ['beams', 'gasOut', 'gasIn', 'ir', 'heat', 'vortexF', 'clog', 'empty', 'dirty', 'lampOff']) if (k in s) S[k] = s[k];
+    for (const k of ['beams', 'gasOut', 'gasIn', 'ir', 'heat', 'vortexF', 'clog', 'empty', 'dirty', 'lampOff', 'gauge']) if (k in s) S[k] = s[k];
+    if (s.mv) Object.assign(MV, s.mv);
   }
   function simFrame(dt) {
     for (const r of parts) {
+      if (r.mvg || r.bulge || r.stream) moveFrame(r, dt);
       if (r.sim === 'diaphragm') {
-        const g = r.meshes[0].geometry, pos = g.attributes.position, base = g.userData.base, R = g.userData.r;
+        const g = (r.meshes.find(m => m.geometry.userData.base) || r.meshes[0]).geometry, pos = g.attributes.position, base = g.userData.base, R = g.userData.r, c0 = g.userData.c || [0, 0, 0];
+        if (!base) continue;
         // мембрана прогибается поперёк своей плоскости: в плоскости YZ — по X (к камере «−»), в плоскости XZ — по Y (вверх)
         const ax = g.userData.axis === 'y' ? 1 : g.userData.axis === 'z' ? 2 : 0, u = ax === 0 ? 1 : 0, v = ax === 2 ? 1 : 2;
         for (let i = 0; i < pos.count; i++) {
-          const a = base[i * 3 + u], b = base[i * 3 + v], q = 1 - (a * a + b * b) / (R * R);
+          const a = base[i * 3 + u] - c0[u], b = base[i * 3 + v] - c0[v], q = 1 - (a * a + b * b) / (R * R);
           pos.array[i * 3 + ax] = base[i * 3 + ax] + defl * Math.min(6, R * 0.3) * Math.max(0, q);
         }
         pos.needsUpdate = true; g.computeVertexNormals();
@@ -843,6 +1089,9 @@ export function createViewer({ canvas, labels }) {
       }
       if (r.sim === 'plugH') r.group.visible = plugs.H && (!isolated || isolated === r.pick);
       if (r.sim === 'plugL') r.group.visible = plugs.L && (!isolated || isolated === r.pick);
+      // показывающий манометр: чувствительный элемент, тяга, сектор, трибка и стрелка — геометрия детали сама пересчитывает
+      // точки по состоянию { f — доля шкалы у стрелки, e — деформация элемента } (deform в генераторе детали)
+      if (GAUGE_SIMS.has(r.sim) && S.gauge) for (const m of r.meshes) if (m.geometry.userData.deform) m.geometry.userData.deform(S.gauge);
     }
     if (flow) {
       const m4 = new THREE.Matrix4(), c = new THREE.Color(), v = 30 + 170 * Math.abs(flowSpeed), sgn = flowSpeed < 0 ? -1 : 1;
@@ -973,6 +1222,352 @@ export function createViewer({ canvas, labels }) {
     }
   }
 
+  /* ---------- «Схема»: плоская схема принципа действия на тех же деталях и том же расчёте ----------
+   * Камера ortho строго по оси (scheme.view: front — спереди, side — сбоку справа, top — сверху), без вращения: палец
+   * и колесо — только сдвиг и масштаб. Сечение — плоскость поперёк взгляда через центр сборки или через scheme.cut
+   * (координата по оси взгляда, мм или выражение шаблона; false — без сечения). Заливка — MeshBasicMaterial по виду
+   * материала, на обратных гранях (срез) — штриховка 45°; контуры — рёбра EdgesGeometry (25°) и линия сечения.
+   * scheme.labels — какие детали подписать на схеме (по умолчанию — все с подписью объёмного вида).
+   * Материалы и линии создаются лениво, один раз на сетку, и хранятся в userData (realMat, schemeMat, edges, secLine). */
+  let scheme = null, oAnim = null, envSaved = null, secT = 0, leadSvg = null;
+  const SCHEME_VIEWS = { front: { dir: [0, 0, 1], up: [0, 1, 0], ax: 'z' }, side: { dir: [1, 0, 0], up: [0, 1, 0], ax: 'x' }, top: { dir: [0, 1, 0], up: [0, 0, -1], ax: 'y' } };
+  // плоская заливка: металл — светло-серый, корпус — цвет шаблона приглушённо, среда — голубой, нагрев — красный,
+  // электроника — зелёный, чувствительный элемент — янтарный, «+» / «−» — оранжевый / синий (как PAL)
+  const FLAT = {
+    steel: 0xd3d9e0, steelHi: 0xe3e7ec, cast: 0xcbd1d8, pipe: 0xbac3cd, handle: 0x5d6876, handleEq: 0xe0b65a,
+    black: 0x5a626d, rubber: 0x454b53, plastic: 0x7b8694, ptfe: 0xf3f1ea, brass: 0xe2c47c, pcb: 0x5cbf85, lcd: 0xffffff,
+    label: 0xffffff, arrow: 0xd9342b, glass: 0xd6e9fb, cell: 0xeeeae0, oil: 0xf3bb6a, oilFill: 0xf6c47e, sense: PAL.sense,
+    gasH: 0xff9d74, gasL: 0x8197ff, plug: 0x8b6b52, beam: PAL.ultrasound, ir: PAL.ir, heat: 0xff6a3a, lamp: 0xffe7a3,
+    uv: 0xd9c8ff, mirror: 0xeef1f5, mesh: 0xb6bfc9, bead: 0x8f6c55, beadRef: 0x6d737b, liquid: 0x8fd0f7, yellow: 0xf0c94a,
+    led: PAL.signal, electrolyte: 0xe6c87c
+  };
+  const FLAT_OPACITY = { glass: 0.16, oilFill: 0.5, beam: 0.6, ir: 0.6, liquid: 0.45, electrolyte: 0.55 };
+  const hatchU = { value: 8 };
+  /* срез: у замкнутого тела за плоскостью сечения видна его изнанка (обратные грани) — она и есть сечение, на ней
+   * штриховка 45° и тон темнее (как на чертеже); деталь внутри корпуса видна лицевой стороной и остаётся без штриховки.
+   * Направление граней — по знаку объёма сетки (closedSign): у вывернутой сетки срез — лицевые грани. У незамкнутых
+   * (тело вращения без внутренней стенки, открытый цилиндр, мембрана) изнанка только чуть темнее — ложной штриховки нет.
+   * Униформа emissive — пустая: three.js обновляет её у любого материала с полем emissive */
+  const HATCH_SEC = '{ float hh = step(0.74, fract((gl_FragCoord.x + gl_FragCoord.y) / hatchStep)); outgoingLight *= mix(0.86, 0.42, hh); }\n';
+  const HATCH = { full: 'if (!gl_FrontFacing) ' + HATCH_SEC, inv: 'if (gl_FrontFacing) ' + HATCH_SEC, shell: 'if (!gl_FrontFacing) outgoingLight *= 0.88;\n', none: '' };
+  function hatch(m, mode) {
+    m.onBeforeCompile = sh => {
+      sh.uniforms.hatchStep = hatchU; sh.uniforms.emissive = { value: new THREE.Color() };
+      sh.fragmentShader = 'uniform float hatchStep;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', HATCH[mode] + '#include <opaque_fragment>');
+    };
+    m.customProgramCacheKey = () => 'toir-scheme-' + mode;
+  }
+  // замкнутая ли сетка (почти каждое ребро — у двух треугольников; вершины сводятся по координатам, швы и полюса не
+  // мешают) и куда смотрят грани: 1 — наружу, −1 — вывернута, 0 — не замкнута. Считается один раз на геометрию
+  function closedSign(geo) {
+    if (geo.userData.closed !== undefined) return geo.userData.closed;
+    const pos = geo.attributes.position, idx = geo.index, n = pos ? (idx ? idx.count : pos.count) : 0;
+    if (!n || n > 900000) return (geo.userData.closed = 0);
+    const ids = new Map(), vid = new Int32Array(pos.count), edges = new Map(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      const k = Math.round(pos.getX(i) * 100) + ',' + Math.round(pos.getY(i) * 100) + ',' + Math.round(pos.getZ(i) * 100);
+      let v = ids.get(k); if (v === undefined) { v = ids.size; ids.set(k, v); } vid[i] = v;
+    }
+    const at = i => idx ? idx.getX(i) : i, edge = (p, q) => { const key = p < q ? p * 4194304 + q : q * 4194304 + p; edges.set(key, (edges.get(key) || 0) + 1); };
+    let vol = 0;
+    for (let i = 0; i + 2 < n; i += 3) {
+      const i0 = at(i), i1 = at(i + 1), i2 = at(i + 2), p = vid[i0], q = vid[i1], r = vid[i2];
+      if (p === q || q === r || p === r) continue;   // вырожденные (полюс тела вращения)
+      edge(p, q); edge(q, r); edge(r, p);
+      a.fromBufferAttribute(pos, i0); b.fromBufferAttribute(pos, i1); c.fromBufferAttribute(pos, i2);
+      vol += a.dot(b.cross(c));
+    }
+    let open = 0; for (const k of edges.values()) if (k === 1) open++;
+    return (geo.userData.closed = edges.size > 0 && open / edges.size < 0.02 && vol !== 0 ? Math.sign(vol) : 0);
+  }
+  function schemeMatOf(o) {
+    if (o.userData.schemeMat) return o.userData.schemeMat;
+    const real = o.userData.realMat || o.material, kind = real.userData.kind || 'steel';
+    let col = FLAT[kind] ?? FLAT.steel;
+    if (kind === 'paint') col = new THREE.Color(paintHex ?? MATS.paint.color).lerp(new THREE.Color(0xffffff), 0.45).getHex();
+    const op = FLAT_OPACITY[kind];
+    const m = new THREE.MeshBasicMaterial({ color: real.map ? 0xffffff : col, map: real.map || null, transparent: op !== undefined, opacity: op ?? 1, toneMapped: false, side: THREE.DoubleSide });
+    // подсветку (выбор, неисправность, нагрев, импульсы) пишут tint и расчёт в emissive — schemeFrame переводит её в цвет заливки
+    m.emissive = new THREE.Color(0); m.emissiveIntensity = 0;
+    m.userData.flat = m.color.clone();
+    m.userData.base = { transparent: m.transparent, opacity: m.opacity, emissive: new THREE.Color(0), emissiveIntensity: 0 };
+    const sg = m.transparent ? 0 : closedSign(o.geometry);
+    hatch(m, m.transparent ? 'none' : sg > 0 ? 'full' : sg < 0 ? 'inv' : 'shell');
+    o.userData.schemeMat = m; return m;
+  }
+  const lineMats = new Map();
+  function schemeLineMat(sec, clip, meshMat) {
+    const faint = meshMat && meshMat.transparent ? (meshMat.opacity < 0.1 ? 2 : 1) : 0, key = (sec ? 's' : 'e') + (clip ? 'c' : '') + faint;
+    let m = lineMats.get(key);
+    if (!m) {
+      m = new THREE.LineBasicMaterial({ color: sec ? 0x0e1a28 : 0x22344a, transparent: faint > 0, opacity: [1, 0.35, 0.08][faint], toneMapped: false, depthWrite: !faint });
+      if (clip) m.clippingPlanes = [cutPlane];
+      lineMats.set(key, m);
+    }
+    return m;
+  }
+  const noRay = () => {};
+  function edgesOf(o) {
+    if (!o.userData.edges) {
+      const e = new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry, 25), schemeLineMat(false, true, null));
+      e.userData.noPick = true; e.raycast = noRay; e.renderOrder = 1;
+      o.add(e); o.userData.edges = e; o.userData.posVer = o.geometry.attributes.position.version;
+    }
+    return o.userData.edges;
+  }
+  // линия сечения: отрезки пересечения треугольников сетки с плоскостью (в осях сетки)
+  const _inv = new THREE.Matrix4(), _pl = new THREE.Plane(), _P = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], _d = [0, 0, 0];
+  function updateSection(o) {
+    let s = o.userData.secLine;
+    if (!s) {
+      s = new THREE.LineSegments(new THREE.BufferGeometry(), schemeLineMat(true, false, null));
+      s.userData.noPick = true; s.userData.sec = true; s.raycast = noRay; s.renderOrder = 2; s.frustumCulled = false;
+      o.add(s); o.userData.secLine = s;
+    }
+    o.updateWorldMatrix(true, false);
+    _pl.copy(cutPlane).applyMatrix4(_inv.copy(o.matrixWorld).invert());
+    const pos = o.geometry.attributes.position, idx = o.geometry.index, n = idx ? idx.count : pos.count, out = [];
+    for (let i = 0; i + 2 < n; i += 3) {
+      for (let j = 0; j < 3; j++) { _P[j].fromBufferAttribute(pos, idx ? idx.getX(i + j) : i + j); _d[j] = _pl.distanceToPoint(_P[j]); }
+      for (let j = 0; j < 3; j++) {
+        const k = (j + 1) % 3; if ((_d[j] < 0) === (_d[k] < 0)) continue;
+        const t = _d[j] / (_d[j] - _d[k]), a = _P[j], b = _P[k];
+        out.push(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+      }
+      if (out.length % 6) out.length -= 3;
+    }
+    s.geometry.dispose(); s.geometry = new THREE.BufferGeometry();
+    if (out.length) s.geometry.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+    s.visible = out.length > 0;
+  }
+  const schemeCuts = pick => !!scheme && !scheme.noCut && !scheme.show.has(pick);
+  function schemeConfig() {
+    const cfg = (curTpl && curTpl.scheme) || {}, view = SCHEME_VIEWS[cfg.view] ? cfg.view : 'front', V = SCHEME_VIEWS[view];
+    Object.assign(scheme, {
+      cfg, view, ax: V.ax, dir: new THREE.Vector3(...V.dir), up: new THREE.Vector3(...V.up),
+      hide: new Set(cfg.hide || []), show: new Set(cfg.show || []), noCut: cfg.cut === false, labelSet: Array.isArray(cfg.labels) && cfg.labels.length > 0
+    });
+  }
+  // плоскость сечения: scheme.cut шаблона или центр сборки по оси взгляда (детали из hide не в счёт)
+  function schemeCenter() {
+    const c = scheme.cfg.cut;
+    if (typeof c === 'number' || typeof c === 'string') { try { scheme.c0 = ev(c, lastSc || {}); } catch (e) { scheme.c0 = 0; } }
+    else { const b = boxFor(0); scheme.c0 = b.isEmpty() ? 0 : b.getCenter(new THREE.Vector3())[scheme.ax]; }
+    if (!Number.isFinite(scheme.c0)) scheme.c0 = 0;
+  }
+  function schemePlane() {
+    let c = scheme.c0;
+    if (cut && slice) { const b = boxFor(explodeTo); c += slice < 0 ? slice * (c - b.min[scheme.ax]) : slice * (b.max[scheme.ax] - c); }   // ползунок «Сечение» в схеме сдвигает плоскость
+    cutPlane.normal.copy(scheme.dir).negate(); cutPlane.constant = c + 0.5;
+    secT = 1; for (const r of parts) r.anchor = null;
+  }
+  function schemeApply() {
+    for (const r of parts) for (const o of r.meshes) {
+      if (o.userData.noPick || o.isInstancedMesh) continue;
+      if (!o.userData.realMat) o.userData.realMat = o.material;
+      o.material = schemeMatOf(o);
+      edgesOf(o).visible = true;
+      o.userData.secKey = '';
+    }
+    for (const r of parts) r.anchor = null;
+    secT = 1;
+  }
+  function schemeRestore() {
+    for (const r of parts) for (const o of r.meshes) {
+      if (o.userData.realMat) o.material = o.userData.realMat;
+      if (o.userData.edges) o.userData.edges.visible = false;
+      if (o.userData.secLine) o.userData.secLine.visible = false;
+    }
+  }
+  function frameScheme(t = explodeTo, anim = false) {
+    const pbox = prin ? (prin.fit ? prin.fit.clone() : boxOfPicks(prin.focus, t)) : null, usePrin = pbox && !pbox.isEmpty();
+    const lbox = !usePrin && !isolated && lookSet ? boxOfPicks(lookSet, t) : null;
+    const box = usePrin ? pbox : isolated ? boxOfPicks(new Set([isolated]), t) : lbox && !lbox.isEmpty() ? lbox : boxFor(t);
+    if (box.isEmpty()) return;
+    if (!insetManual) autoInset();
+    const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1, hv = Math.max(80, h - insetTop - insetBot);
+    const up = scheme.up, rt = new THREE.Vector3().crossVectors(scheme.dir.clone().negate(), up).normalize(), c = box.getCenter(new THREE.Vector3());
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (let i = 0; i < 8; i++) {
+      const d = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(c);
+      const u = d.dot(rt), v = d.dot(up); u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+    }
+    const m = usePrin ? 1.1 / prin.zoom : 1.14, upp = Math.max((u1 - u0) * m / w, (v1 - v0) * m / hv, 1e-3);
+    // центр рамки — посередине видимой полосы между кнопками сверху и током снизу
+    const target = c.addScaledVector(rt, (u0 + u1) / 2).addScaledVector(up, (v0 + v1) / 2 + (insetTop - insetBot) / 2 * upp);
+    scheme.D = box.getBoundingSphere(new THREE.Sphere()).radius * 4 + 200; scheme.fitUpp = upp;
+    if (anim && scheme.target) oAnim = { t0: scheme.target.clone(), t1: target, u0: scheme.upp, u1: upp, k: 0 };
+    else { oAnim = null; scheme.target = target; scheme.upp = upp; applyOcam(); }
+  }
+  function applyOcam() {
+    if (!scheme || !scheme.target) return;
+    const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1, u = scheme.upp;
+    ocam.left = -w / 2 * u; ocam.right = w / 2 * u; ocam.top = h / 2 * u; ocam.bottom = -h / 2 * u;
+    ocam.up.copy(scheme.up); ocam.position.copy(scheme.target).addScaledVector(scheme.dir, scheme.D); ocam.lookAt(scheme.target);
+    ocam.near = 0.1; ocam.far = scheme.D * 2 + 10; ocam.zoom = 1; ocam.updateProjectionMatrix(); ocam.updateMatrixWorld();
+  }
+  function schemeCamStep(dt) {
+    if (!oAnim) return;
+    oAnim.k = Math.min(1, oAnim.k + dt * 2.6);
+    const e = oAnim.k * oAnim.k * (3 - 2 * oAnim.k);
+    scheme.target = oAnim.t0.clone().lerp(oAnim.t1, e); scheme.upp = oAnim.u0 + (oAnim.u1 - oAnim.u0) * e;
+    if (oAnim.k >= 1) oAnim = null;
+    applyOcam();
+  }
+  // каждый кадр: подсветка → цвет заливки; раз в 0,2 с — линии сечения у сдвинувшихся деталей и рёбра у меняющих форму
+  function schemeFrame(dt) {
+    for (const r of parts) for (const o of r.meshes) {
+      const m = o.material, f = m.userData.flat; if (!f) continue;
+      const e = m.emissive;
+      if (e.r + e.g + e.b < 0.01 || !(m.emissiveIntensity > 0)) m.color.copy(f);
+      else m.color.copy(f).lerp(e, Math.min(0.85, m.emissiveIntensity * 0.75));
+    }
+    if ((secT += dt) < 0.2) return;
+    secT = 0;
+    const pk = cutPlane.normal.toArray().join() + cutPlane.constant.toFixed(2);
+    for (const r of parts) {
+      if (!r.group.visible) continue;
+      const cuts = schemeCuts(r.pick);
+      for (const o of r.meshes) {
+        if (!o.userData.schemeMat || o.material !== o.userData.schemeMat) continue;
+        const ver = o.geometry.attributes.position.version, live = ver !== o.userData.posVer;
+        if (live && o.userData.edges) { const g = o.userData.edges.geometry; g.dispose(); o.userData.edges.geometry = new THREE.EdgesGeometry(o.geometry, 25); o.userData.posVer = ver; }
+        if (!cuts) { if (o.userData.secLine) o.userData.secLine.visible = false; continue; }
+        o.updateWorldMatrix(true, false);
+        const key = pk + o.matrixWorld.elements.map(x => x.toFixed(2)).join();
+        if (key !== o.userData.secKey || live) { updateSection(o); o.userData.secKey = key; r.anchor = null; }
+      }
+    }
+  }
+  // точка выноски: у разрезанной детали — точка линии сечения, ближайшая к центру её рамки (выноска упирается в срез),
+  // иначе — такая же вершина оставшейся части (у дуги трубки Бурдона центр рамки пустой). В осях группы детали;
+  // сбрасывается при смене сечения
+  function anchorOf(r) {
+    if (r.anchor) return r.anchor;
+    r.group.updateWorldMatrix(true, true);
+    const c = r.center.clone().add(r.group.position), v = new THREE.Vector3(), best = new THREE.Vector3();
+    let bd = Infinity;
+    const cuts = schemeCuts(r.pick), secs = cuts ? r.meshes.map(o => o.userData.secLine).filter(x => x && x.visible && x.geometry.attributes.position) : [];
+    for (const sl of secs) {
+      const pos = sl.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i += Math.max(1, Math.floor(pos.count / 2000))) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(sl.matrixWorld);
+        const d = v.distanceToSquared(c); if (d < bd) { bd = d; best.copy(v); }
+      }
+    }
+    if (!secs.length) for (const o of r.meshes) {
+      const pos = o.geometry.attributes.position; if (!pos || o.isInstancedMesh) continue;
+      const stepN = Math.max(1, Math.floor(pos.count / 3000));
+      for (let i = 0; i < pos.count; i += stepN) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+        if (cuts && cutPlane.distanceToPoint(v) < 0) continue;
+        const d = v.distanceToSquared(c); if (d < bd) { bd = d; best.copy(v); }
+      }
+    }
+    r.anchor = bd < Infinity ? r.group.worldToLocal(best) : r.center.clone().add(r.group.position).applyMatrix4(new THREE.Matrix4().copy(r.group.matrixWorld).invert());
+    return r.anchor;
+  }
+  // подписи «Схемы» — сбоку от детали с выноской: слева от середины кадра — влево, справа — вправо
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  function placeLabelsScheme(w, h, placed) {
+    if (!leadSvg || leadSvg.parentNode !== labels) {
+      leadSvg = document.createElementNS(SVGNS, 'svg'); leadSvg.setAttribute('class', 'lead3d'); leadSvg.setAttribute('aria-hidden', 'true');
+      leadSvg.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none';
+      labels.prepend(leadSvg);
+    }
+    leadSvg.style.display = '';
+    const items = [];
+    for (const p of byPick.values()) {
+      if (!p.el) continue;
+      const hide = () => { p.el.hidden = true; if (p.lead) p.lead.style.display = 'none'; };
+      const r = p.items.find(x => x.group.visible);
+      if (!r || isolated || (scheme.labelSet && !p.schemeLabel && selected !== p.id) || (prin && roleOf(p.id) !== 'focus' && selected !== p.id)) { hide(); continue; }
+      tmp.copy(anchorOf(r)).applyMatrix4(r.group.matrixWorld).project(cam);
+      if (Math.abs(tmp.x) > 1 || Math.abs(tmp.y) > 1) { hide(); continue; }
+      items.push({ p, x: (tmp.x + 1) / 2 * w, y: (1 - tmp.y) / 2 * h, hide });
+    }
+    items.sort((a, b) => (b.p.id === selected) - (a.p.id === selected) || a.y - b.y);
+    for (const it of items) {
+      const p = it.p, lw = p.el.offsetWidth || 90, lh = p.el.offsetHeight || 26;
+      p.el.classList.toggle('on', selected === p.id);
+      let rect = null;
+      const first = it.x < w / 2 ? -1 : 1;
+      for (const side of [first, -first]) {
+        const l = THREE.MathUtils.clamp(side < 0 ? it.x - 22 - lw : it.x + 22, 4, w - lw - 4);
+        for (const k of [0, -1, 1, -2, 2, -3, 3]) {
+          const y = it.y + k * (lh + 4), q = { l, r: l + lw, t: y - lh / 2, b: y + lh / 2, side };
+          if (clampRect(q, h) === null) continue;
+          if (placed.find(o => q.l < o.r + 3 && q.r > o.l - 3 && q.t < o.b + 2 && q.b > o.t - 2)) continue;
+          rect = q; break;
+        }
+        if (rect) break;
+      }
+      if (!rect) { it.hide(); continue; }
+      placed.push(rect);
+      p.el.hidden = false;
+      p.el.style.transform = `translate(${rect.l.toFixed(1)}px, ${rect.t.toFixed(1)}px)`;
+      if (!p.lead || p.lead.parentNode !== leadSvg) {
+        p.lead = document.createElementNS(SVGNS, 'g');
+        p.lead.innerHTML = '<line stroke="#1d2e44" stroke-width="1" stroke-opacity="0.8"/><circle r="2.6" fill="#1d2e44"/>';
+        leadSvg.appendChild(p.lead);
+      }
+      const ex = rect.side < 0 ? Math.min(rect.r, it.x) : Math.max(rect.l, it.x), ey = (rect.t + rect.b) / 2;
+      const [ln, dot] = p.lead.children;
+      ln.setAttribute('x1', it.x.toFixed(1)); ln.setAttribute('y1', it.y.toFixed(1)); ln.setAttribute('x2', ex.toFixed(1)); ln.setAttribute('y2', ey.toFixed(1));
+      dot.setAttribute('cx', it.x.toFixed(1)); dot.setAttribute('cy', it.y.toFixed(1));
+      p.lead.style.display = '';
+    }
+  }
+  // сдвиг и масштаб пальцами и колесом (вращения нет); касание детали — как обычно (pointerup ниже)
+  const ptrs = new Map();
+  const rel = e => { const rc = canvas.getBoundingClientRect(); return { x: e.clientX - rc.left, y: e.clientY - rc.top }; };
+  function zoomAt(px, py, k, nx = px, ny = py) {
+    const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1, rt = new THREE.Vector3().crossVectors(scheme.dir.clone().negate(), scheme.up).normalize();
+    const u = scheme.upp, nu = THREE.MathUtils.clamp(u * k, scheme.fitUpp / 15, scheme.fitUpp * 4);
+    const wp = scheme.target.clone().addScaledVector(rt, (px - w / 2) * u).addScaledVector(scheme.up, -(py - h / 2) * u);
+    scheme.target = wp.addScaledVector(rt, -(nx - w / 2) * nu).addScaledVector(scheme.up, (ny - h / 2) * nu); scheme.upp = nu;
+    oAnim = null; applyOcam();
+  }
+  canvas.addEventListener('pointerdown', e => { if (!scheme) return; ptrs.set(e.pointerId, rel(e)); oAnim = null; });
+  canvas.addEventListener('pointermove', e => {
+    if (!scheme || !ptrs.has(e.pointerId)) return;
+    const prev = ptrs.get(e.pointerId), cur = rel(e);
+    if (ptrs.size === 1) zoomAt(prev.x, prev.y, 1, cur.x, cur.y);
+    else if (ptrs.size === 2) {
+      const other = [...ptrs.entries()].find(([id]) => id !== e.pointerId)[1];
+      const d0 = Math.hypot(prev.x - other.x, prev.y - other.y), d1 = Math.hypot(cur.x - other.x, cur.y - other.y);
+      zoomAt((prev.x + other.x) / 2, (prev.y + other.y) / 2, d1 > 1 && d0 > 1 ? d0 / d1 : 1, (cur.x + other.x) / 2, (cur.y + other.y) / 2);
+    }
+    ptrs.set(e.pointerId, cur);
+  });
+  for (const ev0 of ['pointerup', 'pointercancel', 'pointerleave']) canvas.addEventListener(ev0, e => ptrs.delete(e.pointerId));
+  canvas.addEventListener('wheel', e => { if (!scheme) return; e.preventDefault(); const p = rel(e); zoomAt(p.x, p.y, Math.exp(e.deltaY * 0.0015)); }, { passive: false });
+  let schemeWas = null;
+  function setScheme(on) {
+    on = !!on;
+    if (on === !!scheme) return;
+    if (on) {
+      schemeWas = { prin: prinRaw, isolated, explodeTo, lookSet };
+      scheme = {};
+      schemeConfig(); schemeApply(); applyLook(); schemeCenter(); updateSlice();
+      envSaved = scene.environment; scene.environment = null;
+      hatchU.value = Math.max(5, Math.round(7 * renderer.getPixelRatio()));
+      controls.enabled = false; camAnim = null; cam = ocam;
+      if (stageEl) stageEl.classList.add('scheme3d');
+      frameScheme(explodeTo, false);
+    } else {
+      schemeRestore(); scheme = null; oAnim = null; ptrs.clear();
+      scene.environment = envSaved; controls.enabled = true; cam = camera;
+      if (stageEl) stageEl.classList.remove('scheme3d');
+      if (leadSvg) leadSvg.style.display = 'none';
+      updateSlice(); applyLook();
+      // камера объёмного вида не трогалась; если в схеме сменили шаг, деталь крупно или разнесение — кадр заново
+      const w0 = schemeWas || {};
+      if (w0.prin !== prinRaw || w0.isolated !== isolated || w0.explodeTo !== explodeTo || w0.lookSet !== lookSet) frame(explodeTo, true, !prin && !isolated);
+    }
+    keep = null;
+  }
+
   /* ---------- выбор детали касанием ---------- */
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   let down = null;
@@ -988,8 +1583,8 @@ export function createViewer({ canvas, labels }) {
     if (!start || e.pointerId !== start.id || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) return;
     const rc = canvas.getBoundingClientRect();
     ndc.set((e.clientX - rc.left) / rc.width * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
-    ray.setFromCamera(ndc, camera);
-    const clipped = h => { const u = h.object.userData; if ((cut || prin?.cut || u.cutaway) && h.point.z > cutPlane.constant) return true; return !cut && !prin?.cut && u.win > 0 && h.point.z > 0.5 && Math.abs(h.point.x) < u.win && (u.winTop === null || u.winTop === undefined || h.point.y < u.winTop); };
+    ray.setFromCamera(ndc, cam);
+    const clipped = h => { const u = h.object.userData; if ((scheme ? !scheme.show.has(u.pick) : cut || prin?.cut || u.cutaway) && cutPlane.distanceToPoint(h.point) < 0) return true; return !scheme && !cut && !prin?.cut && u.win > 0 && h.point.z > 0.5 && Math.abs(h.point.x) < u.win && (u.winTop === null || u.winTop === undefined || h.point.y < u.winTop); };
     const hits = ray.intersectObjects(parts.filter(r => r.group.visible).map(r => r.group), true).filter(h => h.object.isMesh && !h.object.userData.noPick && h.object.visible && !clipped(h) && !(xray && !isolated && h.object.userData.shell) && !h.object.userData.ghost);
     const pick = hits.length ? hits[0].object.userData.pick : null;
     if (isolated && !pick) api.isolate(null);
@@ -1011,11 +1606,27 @@ export function createViewer({ canvas, labels }) {
       // подпись сверху и ток снизу: рисуем часть «высокого» кадра — центр модели посередине видимой области между ними
       const d = insetTop - insetBot, H2 = h + Math.abs(d);
       renderer.setSize(w, h, false); camera.aspect = w / H2;
+      if (composer) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h); }
       if (d) camera.setViewOffset(w, H2, 0, d > 0 ? 0 : -d, w, h); else camera.clearViewOffset();
       camera.userData.inset = ins; camera.updateProjectionMatrix();
     }
+    if (scheme) applyOcam();
   }
   let paused = false, raf = 0, lost = false;
+  // контур: выбранная деталь без разреза и окна (маска контура не знает плоскостей отсечения)
+  function outlineTargets() {
+    if (lite || scheme || !selected || isolated || cut || (prin && prin.cut)) return null;
+    const out = [];
+    for (const r of parts) if (r.pick === selected && r.group.visible && !r.cutaway && !(r.win > 0)) r.group.traverse(o => { if (o.isMesh && !o.userData.ghost && !o.userData.noPick) out.push(o); });
+    return out.length ? out : null;
+  }
+  // мало кадров 4 с подряд (меньше 24 в секунду) — облегчённый режим: без контура, меньший буфер
+  let fpsAcc = 0, fpsN = 0;
+  function watchFps(dt) {
+    if (lite || paused) return;
+    fpsAcc += dt; fpsN++;
+    if (fpsAcc >= 4) { const fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; if (fps < 24) { lite = true; camera.userData.w = 0; resize(); } }
+  }
   function step(dt, force) {
     const t = clock.elapsedTime;
     if (!onScreen && !force) return;   // модель ушла с экрана (прокрутили к вкладкам) — не рисуем
@@ -1024,10 +1635,16 @@ export function createViewer({ canvas, labels }) {
     if (Math.abs(explodeTo - explodeT) < 0.002) explodeT = explodeTo;
     const e = explodeT * explodeT * (3 - 2 * explodeT);
     for (const r of parts) r.group.position.copy(r.home).addScaledVector(r.ex, e);
-    camStep(dt); tint(t); simFrame(dt); controls.update();
+    camStep(dt); tint(t); simFrame(dt);
+    if (scheme) schemeFrame(dt); else controls.update();
     // Облако, световые импульсы и следы находятся непосредственно в root.
     if (isolated) for (const m of root.children) if (m.isMesh) m.visible = false;
-    renderer.render(scene, camera);
+    shadow.m.visible = !isolated && !prin && !scheme && parts.length > 0;
+    shadow.m.position.y = shadow.y0 + (shadow.y1 - shadow.y0) * e;
+    const ol = outlineTargets();
+    if (ol) { ensureComposer(); outline.selectedObjects = ol; composer.render(dt); }
+    else renderer.render(scene, cam);
+    watchFps(dt);
     placeLabels();
     if ((chartT += dt) > 0.1 || force) { chartT = 0; drawChart(); }
   }
@@ -1058,6 +1675,8 @@ export function createViewer({ canvas, labels }) {
     },
     reframe() { keep = null; frame(explodeTo, true, !prin && !isolated); },
     setXray(on) { xray = !!on; applyLook(); },
+    // «Схема»: плоская схема на тех же деталях; выход возвращает материалы, камеру, сечение и свет
+    setScheme,
     setLabels(on) { showLabels = !!on; },
     select, setSim,
     // неисправность на одной детали из повтора: «pp#1» — пара датчиков пути 2 (номер повтора k; у одного луча — последний есть)
@@ -1072,6 +1691,8 @@ export function createViewer({ canvas, labels }) {
     },
     focus(ids) { focusSet = new Set(ids || []); },
     reset() { frame(explodeTo, true, false); },
+    // кадр по набору деталей (крупно прибор без трубы); null — снова вся сборка
+    look(ids, anim = true) { lookSet = ids && ids.length ? new Set(ids) : null; frame(explodeTo, anim, false); },
     info(id) { return byPick.get(id) || null; },
     picks() { return [...byPick.values()].filter(p => p.items.some(r => !['plugH','plugL'].includes(r.sim))).map(p => ({ id: p.id, name: p.name, doc: p.doc })); },
     // для проверки без анимации (Playwright): остановить цикл и шагать вручную; сколько деталей уходит в разнесённом виде
@@ -1083,11 +1704,15 @@ export function createViewer({ canvas, labels }) {
     setPrinciple(stepDef) {
       prinRaw = stepDef || null; prin = prinRaw ? evalPrin(prinRaw) : null; keep = null;
       updateSlice(); makePins(); applyLook(); drawChart();
-      if (prin) frame(explodeTo, true, false); else if (home) camAnim = { p0: camera.position.clone(), t0: controls.target.clone(), p1: home.pos.clone(), t1: home.target.clone(), k: 0 };
+      if (prin || scheme) frame(explodeTo, true, false); else if (home) camAnim = { p0: camera.position.clone(), t0: controls.target.clone(), p1: home.pos.clone(), t1: home.target.clone(), k: 0 };
     },
-    explodeStats() { return { parts: parts.length, moving: parts.filter(r => r.ex.lengthSq() > 1).length }; }
+    explodeStats() { return { parts: parts.length, moving: parts.filter(r => r.ex.lengthSq() > 1).length }; },
+    // сборка из деталей: экземпляры, их детали и порты в мире (для проверки в Playwright)
+    assembly() { return assembly.map(i => ({ id: i.id, detail: i.detail, docked: i.dockedTo || null, ports: Object.fromEntries(Object.entries(i.ports).map(([k, p]) => [k, { p: p.p.toArray(), n: p.n.toArray() }])) })); },
   });
   Object.defineProperty(api, 'isolated', { get: () => isolated });
+  Object.defineProperty(api, 'lite', { get: () => lite });
+  Object.defineProperty(api, 'scheme', { get: () => scheme ? scheme.view : null });
   Object.defineProperty(api, 'cameraState', { get: () => ({ position: camera.position.toArray(), distance: controls.getDistance() }) });
   Object.defineProperty(api, 'triangles', { get: () => renderer.info.render.triangles });
   return api;

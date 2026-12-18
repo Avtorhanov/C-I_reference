@@ -4,8 +4,11 @@
  * Вкладки: работа (сигнал и настройка), неисправности, размеры (спросить недостающее), деталь (поиск в справочнике).
  * Введённые размеры хранятся на телефоне: localStorage «toir-3d-<id прибора>».
  * С 16.12: у шаблона поле sim — dp (датчик разности давлений, js/model3d/signal.js), uz, vihr, gaz (js/model3d/sim/);
+ * termop — термопреобразователь (js/model3d/sim/termopreobrazovatel.js, своя панель «Работа»);
+ * с 18.12 — manometr (показывающий манометр, js/model3d/sim/manometr.js: тот же интерфейс createWork);
  * параметр с choice — выбор варианта (первичный элемент, вид сенсора), неисправность с when — только для своего варианта. */
 import { createViewer } from './viewer.js';
+import { loadLib, partsMeta } from './detali.js';
 import { createSim, defaults, checkRange, fmt } from './signal.js';
 import { qFromDp } from './sim/raschet.js';
 
@@ -19,13 +22,16 @@ let toastT = 0;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3500); }
 
 (async () => {
-  let dev, tpl;
+  let dev, tpl, lib = {};
   try {
     if (!userId && !/^[a-z0-9-]+$/.test(devId)) throw new Error('нет прибора');
     dev = userId ? userModel(userId) : await (await fetch(`js/model3d/pribory/${devId}.json`)).json();
     if (!dev || !/^[a-z0-9-]+$/.test(dev.template)) throw new Error('нет модели');
     tpl = await (await fetch(`js/model3d/shablony/${dev.template}.json`)).json();
+    // шаблон из деталей библиотеки (detali/): описания и генераторы грузятся до сборки
+    lib = tpl.assembly ? await loadLib(tpl) : {};
   } catch (e) {
+    console.error(e);
     $('#sub').textContent = 'Не удалось открыть описание прибора.';
     $('#sceneError').hidden = false;
     $('#sceneError').textContent = 'Вернитесь в справочник и откройте модель из списка 3D на этом устройстве.';
@@ -56,7 +62,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   // Название детали на модели и в подписи — как в документе, со страницей и номером позиции.
   const legend = (() => {
     const names = {}, rows = [], keys = [];
-    for (const p of tpl.parts) if (p.docKey) { const pick = p.group || p.id; if (!keys.find(k => k.pick === pick)) { try { keys.push({ pick, re: new RegExp(p.docKey, 'iu') }); } catch (e) {} } }
+    for (const p of partsMeta(tpl, lib)) if (p.docKey) { const pick = p.group || p.id; if (!keys.find(k => k.pick === pick)) { try { keys.push({ pick, re: new RegExp(p.docKey, 'iu') }); } catch (e) {} } }
     const short = t => { t = t.replace(/\s+/g, ' ').replace(/[\s.;:,–—-]+$/, '').trim(); t = t.length > 60 ? t.slice(0, 58).replace(/\s+\S*$/, '') + '…' : t; return t.charAt(0).toUpperCase() + t.slice(1); };
     for (const it of dev.docParts || []) {
       const k = keys.find(k => k.re.test(it.t)), row = Object.assign({}, it, { pick: k ? k.pick : null });
@@ -80,7 +86,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   }
   $('#cv').addEventListener('webglcontextlost', () => notice('Графика временно недоступна. Ожидание восстановления…'));
   $('#cv').addEventListener('webglcontextrestored', () => notice(''));
-  const rebuild = () => { viewer.build(tpl, vals, { names: legend.names }); if (prin && prin.on) showStep(); };
+  const rebuild = () => { viewer.build(tpl, vals, { names: legend.names, lib }); if (prin && prin.on) showStep(); };
   let prin = null;
   rebuild();
   window.toir3d = viewer;   // для проверки в Playwright: toir3d.triangles
@@ -183,7 +189,11 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   const setLive = t => { if (prin.on && t !== prin.live) { prin.live = t; q('.plv').textContent = t; } };
 
   /* ---------- вид ---------- */
-  const look = { explode: false, cut: false, xray: false, labels: false };
+  const look = { explode: false, cut: false, xray: false, labels: false, scheme: false };
+  // «Схема» (viewer.setScheme): плоская схема на тех же деталях и том же расчёте; подписи с выносками включаются сами,
+  // на выходе — как были до входа
+  let labelsBefore = false;
+  function setLabels(on) { look.labels = !!on; viewer.setLabels(look.labels); $('[data-v=labels]').setAttribute('aria-pressed', look.labels); }
   document.querySelector('.vtools').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     const v = b.dataset.v;
@@ -204,6 +214,13 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
     }
     if (v === 'xray') viewer.setXray(look[v]);
     if (v === 'labels') viewer.setLabels(look[v]);
+    if (v === 'scheme') {
+      if (look.scheme) labelsBefore = look.labels;
+      viewer.setScheme(look.scheme);
+      setLabels(look.scheme ? true : labelsBefore);
+      // на выходе камера объёмного вида — как до входа (viewer сам перестроит кадр, если в схеме сменили шаг или разнесение)
+      if (prin.on) showStep(); else { if (!cap.hidden) capTop(); fitInset(); if (look.scheme) viewer.reframe(); }
+    }
   });
 
   /* ---------- на весь экран: модель занимает экран, панели прячутся; «Назад» телефона или ✕ — выход ---------- */
@@ -221,7 +238,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
       const value = $('#' + input.id + 'V');
       const row = input.closest('.f'), label = row.querySelector('label');
       const caption = document.createElement('label');
-      caption.htmlFor = input.id; caption.textContent = generic ? (input.id === 'c' ? 'Газ' : 'Скорость') : dev.signal.gauge ? 'P' : 'ΔP';
+      caption.htmlFor = input.id; caption.textContent = generic ? (input.dataset.cap || (input.id === 'c' ? 'Газ' : input.id === 'p' ? 'P' : 'Скорость')) : dev.signal.gauge ? 'P' : 'ΔP';
       $('#liveControl').replaceChildren(caption, input, value);
       stage.restoreInput = () => { label.append(value); row.append(input); caption.remove(); };
     } else stage.restoreInput?.();
@@ -252,7 +269,8 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
   const srcAllHtml = `Прибор: ${esc(dev.name)}${dev.maker ? ', ' + esc(dev.maker) : ''}. Документ: ${esc(dev.doc)}.${dev.card ? ` Карточка: ${esc(dev.card)}.` : ''}<br><br>${esc(dev.about)}<br><br>${esc(tpl.about)}`;
   if (generic) {
     $('#workDP').hidden = true; $('#workGen').hidden = false;
-    const { createWork } = await import('./sim/paneli.js');
+    // своя вкладка «Работа»: термопреобразователь, регулирующий клапан, показывающий манометр (js/model3d/sim/), остальные — sim/paneli.js
+    const { createWork } = await import(tpl.sim === 'termop' ? './sim/termopreobrazovatel.js' : tpl.sim === 'klapan' ? './sim/klapan-pozicioner.js' : tpl.sim === 'manometr' ? './sim/manometr.js' : './sim/paneli.js');
     work = createWork({ dev, tpl, el: $('#workGen'), esc });
     st = work.st;
     $('#srcAll').innerHTML = srcAllHtml;
@@ -363,9 +381,11 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = fal
 
   // живая строка для расходомеров и газоанализатора — из того же расчёта, что вкладка «Работа»
   function liveGen(r, ro) {
+    if (work && work.live) return work.live(r);
     if (tpl.sim === 'uz' && r.beams && r.beams.length) { const b = r.beams[Math.floor(r.beams.length / 2)]; return `tAB ${fmt(b.tAB * 1e6, 2)} мкс · tBA ${fmt(b.tBA * 1e6, 2)} мкс · Δt ${fmt(b.dt * 1e9, 0)} нс → ${fmt(r.Q, 1)} м³/ч`; }
     if (tpl.sim === 'vihr') return `f = ${fmt(r.fSeen, 1)} Гц → Q ${fmt(r.Q, 2)} м³/ч → ${fmt(r.I, 2)} мА`;
     if (tpl.sim === 'termo') return `нагрев ${fmt(r.Pseen, 2)} Вт → ${fmt(r.Qm, 1)} кг/ч → ${fmt(r.I, 2)} мА`;
+    if (tpl.sim === 'termop') return r.pv === null ? `авария → ${fmt(r.I, 2)} мА` : `${fmt(r.Tw, 1)} °C → ${r.vid === 0 ? fmt(r.Rm, 2) + ' Ом' : fmt(r.E, 3) + ' мВ'} → ${fmt(r.pv, 1)} °C → ${fmt(r.I, 2)} мА`;
     if (tpl.sim === 'gaz') return `у сенсора ${fmt(r.cin, 1)} ${dev.signal.range.unit} → ${fmt(r.I, 2)} мА`;
     return ro.main + (ro.sub ? ' · ' + ro.sub : '');
   }

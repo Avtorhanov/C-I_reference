@@ -1,6 +1,10 @@
 // Проверка расчёта сигнала 3D-стенда: node tests/model3d.mjs
 import { readFileSync } from 'node:fs';
 import { createSim, defaults, checkRange } from '../js/model3d/signal.js';
+import { loadLib, partsMeta, allPicks } from '../js/model3d/detali.js';
+// библиотека деталей в node: описания и генераторы из js/model3d/detali/
+const detIO = { json: async n => JSON.parse(readFileSync(new URL('../js/model3d/detali/' + n, import.meta.url))), module: async n => import(new URL('../js/model3d/detali/' + n, import.meta.url).href) };
+const picksOf = async t => allPicks(t, await loadLib(t, detIO));
 
 const dev = JSON.parse(readFileSync(new URL('../js/model3d/pribory/rosemount-3051cd.json', import.meta.url)));
 const tpl = JSON.parse(readFileSync(new URL('../js/model3d/shablony/pdt-koplanarnyj.json', import.meta.url)));
@@ -37,8 +41,11 @@ ok('уравнительный открыт → 4 мА', near(run(st => { st.fau
   ok('демпфирование 0,4 с → ~63 % через 0,4 с', near(r.pct, 63.2, 1.5), r.pct);
 }
 ok('шкала меньше минимальной — предупреждение', checkRange(dev, 0, 3).length > 0);
-ok('у каждой неисправности шаблона есть деталь', tpl.faults.every(f => f.parts.every(p => tpl.parts.some(x => (x.group || x.id) === p.split('#')[0]))));
-ok('у каждого параметра есть деталь', tpl.params.every(p => p.parts.every(id => tpl.parts.some(x => (x.group || x.id) === id))));
+{
+  const picks = await picksOf(tpl);
+  ok('у каждой неисправности шаблона есть деталь', tpl.faults.every(f => f.parts.every(p => picks.has(p.split('#')[0]))));
+  ok('у каждого параметра есть деталь', tpl.params.every(p => p.parts.every(id => picks.has(id))));
+}
 
 // ---------- расходомеры и газоанализатор: вид по тексту документа и расчёт ----------
 import vm from 'node:vm';
@@ -56,9 +63,9 @@ const aU = an(uzDoc, 'rashodomer-uz'), aV = an(vihrDoc, 'rashodomer-vihr'), aG =
 ok('документ без признаков → выбрать вручную', !M3.analyze(doc('Прочее', 'Инструкция по охране труда при работе на высоте, ограждения и страховочные системы.')).ok);
 ok('выбор вручную строит модель', M3.analyze(doc('Прочее', 'Инструкция по охране труда.'), 'gazoanalizator').ok);
 for (const id of ['rashodomer-uz', 'rashodomer-vihr', 'gazoanalizator']) {
-  const t = tplOf(id);
-  ok(`${id}: у неисправностей есть детали`, t.faults.every(f => f.parts.every(p => t.parts.some(x => (x.group || x.id) === p.split('#')[0]))));
-  ok(`${id}: у параметров есть детали`, t.params.every(p => p.parts.every(q => t.parts.some(x => (x.group || x.id) === q))));
+  const t = tplOf(id), pk = await picksOf(t);   // старый формат (parts) и сборка из деталей (assembly)
+  ok(`${id}: у неисправностей есть детали`, t.faults.every(f => f.parts.every(p => pk.has(p.split('#')[0]))));
+  ok(`${id}: у параметров есть детали`, t.params.every(p => p.parts.every(q => pk.has(q))));
 }
 { // ультразвук: v = 2 м/с, D2 = 96 мм → Q = 52,1 м³/ч; по потоку быстрее
   const dev = M3.buildModel(aU), st = uzDefaults(dev), sim = uzSim(dev), vals = { Dv: 96, phi: 45, zc: 0.5 };
@@ -112,7 +119,8 @@ import { termoDefaults, termoSim, boff } from '../js/model3d/sim/raschet.js';
   ok('датчик давления — свой шаблон', M3.analyze(doc('Датчик давления Метран', 'Датчики давления Метран-150. Датчик избыточного давления, штуцер M20x1,5. Индикатор ЖКИ.')).template === 'datchik-davleniya');
   ok('расходомер переменного перепада — перепадчик', M3.analyze(doc('Расходомеры переменного перепада давления', 'Расходомер переменного перепада давления с диафрагмой. Датчик давления.')).template === 'pdt-koplanarnyj');
   const pos = M3.analyze(doc('Fieldvue DVC 6200', 'Цифровой контроллер клапана Fieldvue DVC6200 — позиционер. Позиционер устанавливается на привод.'));
-  ok('позиционер: шаблона нет — так и сказано, чужая модель не подставляется', !pos.ok && /позиционер/.test(pos.why), pos.why);
+  // до 18.12 — «позиционер — шаблона пока нет»; теперь свой шаблон (регулирующий клапан с МИМ и позиционером)
+  ok('позиционер (DVC6200) → шаблон klapan-pozicioner', pos.ok && pos.template === 'klapan-pozicioner', pos.template || pos.why);
   // УЗ: конструкция из текста РЭ UFM 3030 (строки как в документе)
   const ufm = doc('ufm-3030-rpe', 'Измерение с помощью трех ультразвуковых лучей\nПуть 1 = нижний путь, путь 2 = средний путь, путь 3 = верхний путь\nкомпактного расходомера (UFM 3030 K)\nснятия передней (стеклянной) крышки отсека с электроникой\n1. 1-я линия (верхняя) строка\n3. 3-я строка (нижняя) дисплея с маркерами\n4. Поле компаса для обозначения ошибок\n5. Клавиши управления для программирования\n6. Магнитные датчики для программирования\nлевый крайний датчик соответствует левой клавише, правый — правой, верхний — центральной клавише\nиспользуйте отдельные кабельные вводы. KROHNE KROHNE');
   const u = M3.analyze(ufm, 'rashodomer-uz').found.cons;
@@ -133,9 +141,9 @@ import { termoDefaults, termoSim, boff } from '../js/model3d/sim/raschet.js';
   ok('модель текущей версии не пересобирается', M3.upgrade(m, tm) === null);
   // шаблоны: у деталей и неисправностей связи, выражения docKey компилируются
   for (const id of ['rashodomer-uz', 'rashodomer-vihr', 'rashodomer-termo', 'gazoanalizator', 'datchik-davleniya', 'pdt-koplanarnyj']) {
-    const t = tplOf(id), has = p => t.parts.some(x => (x.group || x.id) === String(p).split('#')[0]);   // «pp#1» — деталь из повтора
+    const t = tplOf(id), lib = await loadLib(t, detIO), picks = allPicks(t, lib), has = p => picks.has(String(p).split('#')[0]);   // «pp#1» — деталь из повтора
     ok(`${id}: связи деталей у неисправностей и параметров`, t.faults.every(f => f.parts.every(has)) && t.params.every(p => (p.parts || []).every(has)));
-    ok(`${id}: docKey — правильные выражения`, t.parts.every(x => { try { if (x.docKey) new RegExp(x.docKey, 'iu'); return true; } catch (e) { return false; } }));
+    ok(`${id}: docKey — правильные выражения`, partsMeta(t, lib).every(x => { try { if (x.docKey) new RegExp(x.docKey, 'iu'); return true; } catch (e) { return false; } }));
   }
   // лучи: снизу вверх, у трёх — ±zc
   ok('boff: 3 луча → −0,5 / 0 / 0,5', [0, 1, 2].map(k => boff(k, 3, 0.5)).join() === '-0.5,0,0.5');
@@ -180,10 +188,162 @@ import { termoDefaults, termoSim, boff } from '../js/model3d/sim/raschet.js';
 
 // ---------- принцип работы: шаги шаблонов ссылаются на свои детали ----------
 for (const id of ['pdt-koplanarnyj', 'datchik-davleniya', 'rashodomer-uz', 'rashodomer-vihr', 'rashodomer-termo', 'gazoanalizator']) {
-  const t = JSON.parse(readFileSync(new URL(`../js/model3d/shablony/${id}.json`, import.meta.url))), ids = new Set(t.parts.map(x => x.group || x.id));
+  const t = JSON.parse(readFileSync(new URL(`../js/model3d/shablony/${id}.json`, import.meta.url))), ids = await picksOf(t);
   const miss = (t.principle || []).flatMap(st => [...st.focus, ...(st.ctx || []), ...(st.hl || [])].filter(x => !ids.has(x)).map(x => st.t + ': ' + x));
   ok(`${id}: шаги «Принцип работы» есть и ссылаются на детали шаблона`, (t.principle || []).length >= 2 && !miss.length, miss);
 }
 
+// ---------- библиотека деталей (18.12): реестр, порты, параметры, подвижные части, бюджет ----------
+await import('./detali.mjs').then(m => m.run(ok, near, { M3, dev, tplOf, detIO }));
+
+// ---------- термопреобразователь (ТС, ТП) в гильзе: вид по тексту документа, конструкция, расчёт (шаг 4) ----------
+{
+  const { ptR, ptT, tcE, TC, tpDefaults, tpSim } = await import('../js/model3d/sim/termopreobrazovatel.js');
+  const pdf = (name, pages) => ({ id: name, name, kind: 'pdf', pages });
+  // фрагменты по образцу карточки docs/kartochki/rosemount-644.md (не текст руководства)
+  const d644 = pdf('Датчики температуры Rosemount 644, Rosemount 3144Р. Руководство по эксплуатации', ['Датчики температуры Rosemount 644 и 3144Р: измерительный преобразователь и первичный преобразователь — термопреобразователь сопротивления Pt100 или термопара типов J, K, N, T.', 'Диагностика ПП: при обрыве или коротком замыкании первичного преобразователя выходной сигнал устанавливается в уровень аварии.\nСигнал отказа: низкий 3,75 мА, высокий 21,75 мА\nНасыщение: низкое 3,9 мА, высокое 20,5 мА\nДемпфирование 5 с', 'Стандартная конфигурация: Pt100 4-проводной, 4 мА = 0 °C, 20 мА = 100 °C. Преобразователь 644H монтируется в соединительную головку.']);
+  const a = M3.analyze(d644);
+  ok('Rosemount 644 → термопреобразователь (раньше — «шаблона нет»)', a.ok && a.template === 'termopreobrazovatel', a.template || a.why);
+  const c = a.found.cons;
+  ok('644: ТС Pt100, 4-проводная, преобразователь в головке, Rosemount', c.vid.v === 0 && c.ts.v === 0 && c.nw.v === 4 && c.ip.v === 1 && c.maker.v === 'Rosemount', c);
+  const m = M3.buildModel(a), s = m.signal;
+  ok('644: шкала 0…100 °C, авария 21,75 / 3,75, насыщение 20,5 / 3,9, демпфирование 5 с — со страницами', s.lrv.v === 0 && s.urv.v === 100 && s.alarm.hi === 21.75 && s.alarm.lo === 3.75 && s.sat.hi === 20.5 && s.sat.lo === 3.9 && s.damp.v === 5 && /^с\. 3/.test(s.lrv.src) && /^с\. 2/.test(s.alarm.src), s);
+  ok('644: обрыв и КЗ из документа', !!m.faults.open && !!m.faults.short);
+  const tp = M3.analyze(pdf('Термопреобразователь ТХА', ['Термопреобразователь ТХА-0193 (термопара тип K) с приварной защитной гильзой. Компенсация холодного спая.']));
+  ok('ТХА → термопара типа K, гильза приварная', tp.template === 'termopreobrazovatel' && tp.found.cons.vid.v === 1 && tp.found.cons.tc.v === 0 && tp.found.cons.gv.v === 1, tp.found && tp.found.cons);
+  const ts = M3.analyze(pdf('ТСП-100П', ['Термопреобразователь сопротивления ТСП, НСХ 100П, 3-проводная схема, резьбовая гильза М20×1,5.']));
+  ok('ТСП → ТС, 3-проводная, гильза резьбовая', ts.template === 'termopreobrazovatel' && ts.found.cons.vid.v === 0 && ts.found.cons.nw.v === 3 && ts.found.cons.gv.v === 0, ts.found && ts.found.cons);
+  // соседи не перехватываются: тепловой расходомер с термометрами сопротивления, датчик давления с датчиком температуры
+  ok('t-mass с термометрами Pt100 — тепловой расходомер', M3.analyze(pdf('Тепловой расходомер t-mass', ['Расходомер термомассовый t-mass. Два термометра сопротивления Pt100: нагреваемый и опорный. Принцип термической дисперсии.'])).template === 'rashodomer-termo');
+  ok('датчик давления со встроенным датчиком температуры — датчик давления', M3.analyze(pdf('Датчик давления Метран-150', ['Датчики давления Метран-150. Датчик избыточного давления, штуцер M20x1,5. Встроенный датчик температуры для компенсации.'])).template === 'datchik-davleniya');
+  // шаблон: связи деталей, принцип
+  const t = tplOf('termopreobrazovatel'), pk = await picksOf(t);
+  ok('термопреобразователь: у неисправностей и параметров есть детали', t.faults.every(f => f.parts.every(p => pk.has(p))) && t.params.every(p => p.parts.every(q => pk.has(q))));
+  const miss = t.principle.flatMap(st => [...st.focus, ...(st.ctx || []), ...(st.hl || [])].filter(x => !pk.has(x)));
+  ok('термопреобразователь: шаги «Принцип работы» ссылаются на детали', t.principle.length >= 3 && !miss.length, miss);
+  // МЭК 60751: Pt100 — 100 Ом при 0 °C, 138,51 при 100 °C, 60,26 при −100 °C; обратный пересчёт
+  ok('Pt100 по МЭК 60751: 0 / 100 / −100 °C → 100 / 138,51 / 60,26 Ом', near(ptR(0), 100, 1e-9) && near(ptR(100), 138.5055, 0.001) && near(ptR(-100), 60.2558, 0.001), [ptR(100), ptR(-100)]);
+  ok('Pt100: обратный пересчёт R → t (−150, 0, 420 °C)', [-150, 0, 420].every(x => near(ptT(ptR(x)), x, 1e-6)));
+  ok('Pt1000 = 10 × Pt100', near(ptR(250, 1000), 10 * ptR(250), 1e-9));
+  ok('ТП: ЭДС ~ разности рабочего и холодного спаев', near(tcE(500, 25, 0), TC[0].S * 475, 1e-12) && tcE(25, 25, 0) === 0);
+  const run = (vals, f, secs = 60, setup) => { const st = tpDefaults(m); st.tau = 0; st.damp = 0; if (setup) setup(st); const sim = tpSim(m); let r; for (let x = 0; x < secs; x += 0.1) r = sim.step(st, 0.1, vals); return r; };
+  let r = run({ vid: 0, ts: 0, nw: 4 }, null, 1, st => { st.T = 50; st.Rl = 10; });
+  ok('ТС 4-проводная: 50 °C → 12 мА, линия не мешает', near(r.pv, 50, 1e-6) && near(r.I, 12, 1e-6), [r.pv, r.I]);
+  r = run({ vid: 0, ts: 0, nw: 2 }, null, 1, st => { st.T = 50; st.Rl = 5; });
+  ok('ТС 2-проводная: 2 × 5 Ом → около +26 °C', near(r.pv - 50, 26, 0.7), r.pv);
+  r = run({ vid: 0, ts: 0, nw: 4 }, null, 1, st => { st.T = 50; st.faults.add('open'); });
+  ok('обрыв ТС → ток аварии из документа 21,75 мА', near(r.I, 21.75) && r.state === 'alarm', r.I);
+  r = run({ vid: 0, ts: 0, nw: 4 }, null, 1, st => { st.T = 50; st.faults.add('short'); st.level = 'lo'; });
+  ok('КЗ ТС, низкий уровень → 3,75 мА', near(r.I, 3.75), r.I);
+  r = run({ vid: 1, tc: 0 }, null, 1, st => { st.T = 80; st.Tamb = 35; });
+  ok('ТП: компенсация холодного спая — показание не зависит от температуры головки', near(r.pv, 80, 1e-9) && near(r.E, TC[0].S * 45, 1e-12), [r.pv, r.E]);
+  r = run({ vid: 0, ts: 0, nw: 4 }, null, 1, st => { st.T = 150; });
+  ok('выше ВПИ → насыщение 20,5 мА', near(r.I, 20.5) && r.state === 'range', r.I);
+  { // гильза: через τ — 63 % скачка; с отложениями — медленнее
+    const st = tpDefaults(m); st.damp = 0; st.tau = 10; st.T = 0; const sim = tpSim(m); sim.step(st, 0.1, { vid: 0 });
+    st.T = 100; let q; for (let x = 0; x < 10 - 1e-9; x += 0.05) q = sim.step(st, 0.05, { vid: 0 });
+    const st2 = tpDefaults(m); st2.damp = 0; st2.tau = 10; st2.T = 0; const sim2 = tpSim(m); sim2.step(st2, 0.1, { vid: 0 });
+    st2.faults.add('dirt'); st2.T = 100; let q2; for (let x = 0; x < 10 - 1e-9; x += 0.05) q2 = sim2.step(st2, 0.05, { vid: 0 });
+    ok('гильза τ = 10 с: через 10 с — ~63 % скачка; отложения — медленнее', near(q.Tw, 63.2, 0.5) && q2.Tw < q.Tw * 0.5, [q.Tw, q2.Tw]);
+  }
+}
+// ---------- регулирующий клапан с МИМ и позиционером (18.12): вид по тексту, разбор, расчёт ----------
+{
+  const { klapanSim, klapanDefaults, harFlow, gaugeScale } = await import('../js/model3d/sim/klapan-pozicioner.js');
+  const kv = (name, text) => M3.analyze(doc(name, text));
+  const cases = [
+    ['Fisher DVC6200 руководство', 'Цифровой контроллер клапана Fisher FIELDVUE DVC6200. Давление питания: минимум на 0,3 бар выше требуемого приводу; максимум 10,0 бар.\nХод: линейный 6,5–606 мм; поворот 45–90°.\nВход 4–20 мА, без перезапуска микропроцессора — 3,5 мА.'],
+    ['4150-fv-217b positioner', 'Электропневматический позиционер Тип 3730-3 с HART-протоколом SAMSON.\nВоздух питания: 1,4…7 бар\nХод: прямой монтаж на 3277 — от 3,6 до 30 мм\nМинимальный ток 3,6 мА для дисплея и 3,8 мА для работы.\nХарактеристика: линейная, равнопроцентная.\nКабельный ввод M20×1,5'],
+    ['Samson 3731_3_Коды', 'Перечень кодов. 57 Контур регулятора: привод заблокирован. 53 Время инициализации: нет воздуха, негерметичность. 63 w слишком мал. 50 x > допустимого диапазона: штифт.'],
+    ['TS600 manual', 'Tissin TS600 Electro-pneumatic positioner. Давление питания 0,14–0,7 МПа. Входной сигнал 4–20 мА DC. Моментный двигатель, заслонка-сопло, пилотный клапан.'],
+    ['Регулирующий клапан', 'Клапан регулирующий седельный с мембранным исполнительным механизмом. Ход штока 25 мм. Воздух открывает (НЗ).'],
+    ['Control valve', 'Control valve with diaphragm actuator and positioner, air to open.']
+  ];
+  for (const [n, t] of cases) { const a = kv(n, t); ok(`клапан: «${n}» → klapan-pozicioner`, a.ok && a.template === 'klapan-pozicioner', a.template || a.why); }
+  const dvc = kv(...cases[0]), sam = kv(...cases[1]), ts = kv(...cases[3]), cod = kv(...cases[2]);
+  ok('клапан: DVC6200 — питание до 10 бар, ход 6,5–606 мм, мин. ток 3,5 мА со страницей', dvc.found.psup.max === 10 && dvc.found.psup.min === null && dvc.found.stroke.min === 6.5 && dvc.found.stroke.max === 606 && dvc.found.imin.v === 3.5 && /^текст документа: «/.test(dvc.found.stroke.src), dvc.found);
+  ok('клапан: SAMSON 3730-3 — 1,4…7 бар, ход 3,6–30 мм, 3,8 мА для работы, ввод M20×1,5', sam.found.psup.min === 1.4 && sam.found.psup.max === 7 && sam.found.stroke.min === 3.6 && sam.found.imin.v === 3.8 && sam.found.cons.vvod.v === 'M20×1,5', [sam.found.psup, sam.found.stroke, sam.found.imin, sam.found.cons.vvod]);
+  ok('клапан: TS600 — 0,14–0,7 МПа → 1,4–7 бар', ts.found.psup.min === 1.4 && ts.found.psup.max === 7, ts.found.psup);
+  ok('клапан: коды SAMSON 3731-3 — неисправности из документа (заедание, утечка, обратная связь, малый ток)', ['stick', 'leak', 'fb', 'lowI'].every(k => cod.found.faults[k]), cod.found.faults);
+  ok('клапан: «воздух открывает» → НЗ', kv(...cases[4]).found.cons.act.v === 0);
+  const m = M3.buildModel(sam);
+  ok('клапан: модель — давление питания в диапазоне документа, сигнал со страницами', m.values.psup.v === 2 && /1,4…7 бар/.test(m.values.psup.src) && m.signal.imin.v === 3.8 && m.isa.startsWith('ZC'), m.values.psup);
+  const t = tplOf('klapan-pozicioner'), lib = await loadLib(t, detIO), picks = allPicks(t, lib), has = p => picks.has(String(p).split('#')[0]);
+  ok('klapan-pozicioner: связи деталей у неисправностей, параметров и шагов принципа', t.faults.every(f => f.parts.every(has)) && t.params.every(p => (p.parts || []).every(has)) && t.principle.length >= 3 && t.principle.every(st => [...st.focus, ...(st.ctx || [])].every(has)));
+  ok('klapan-pozicioner: 3–5 неисправностей, у типовых — пометка', t.faults.length >= 3 && t.faults.length <= 5 && t.faults.filter(f => f.typical).length >= 3);
+  // расчёт: 12 мА → 50 % хода; НЗ без воздуха закрывается, НО открывается; утечка — не доходит; заедание — рывками
+  const run = (vals, mod, secs = 20) => { const st = klapanDefaults(m), sim = klapanSim(m); mod && mod(st); let r; for (let i = 0; i < secs / 0.02; i++) r = sim.step(st, 0.02, vals); return { r, st, sim }; };
+  const V = { act: 0, har: 0, psup: 2, p0: 0.2, p1: 1 };
+  let r = run(V).r;
+  ok('клапан: 12 мА → ход 50 %, давление в середине диапазона пружин 0,6 бар', near(r.x, 0.5, 0.01) && near(r.pa, 0.6, 0.02), [r.x, r.pa]);
+  r = run(V, st => { st.I = 20; }).r; ok('клапан: 20 мА → полный ход, расход 100 % (линейная)', near(r.x, 1, 0.01) && near(r.flow, 1, 0.01), [r.x, r.flow]);
+  r = run(Object.assign({}, V, { act: 1 })).r; ok('клапан НО: 12 мА → ход 50 %', near(r.x, 0.5, 0.01), r.x);
+  r = run(V, st => { st.faults.add('noair'); }).r; ok('клапан НЗ: нет воздуха — закрыт', r.x < 0.01 && r.state === 'alarm', r.x);
+  r = run(Object.assign({}, V, { act: 1 }), st => { st.faults.add('noair'); }).r; ok('клапан НО: нет воздуха — открыт', r.x > 0.99, r.x);
+  r = run(V, st => { st.faults.add('lowI'); }).r; ok('клапан: ток ниже минимального — позиционер не регулирует, положение безопасности', !r.working && r.x < 0.01 && near(r.I, 3.0, 0.01), [r.I, r.x]);
+  r = run(V, st => { st.I = 20; st.faults.add('leak'); }).r; ok('клапан: утечка мембраны — выход упёрся в питание, ход меньше задания', near(r.pOut, 2, 0.01) && r.x < 0.95, [r.pOut, r.x]);
+  r = run(V, st => { st.faults.add('fb'); }).r; ok('клапан: разрегулировка обратной связи — ход по шкале не равен заданию', Math.abs(r.x - r.w) > 0.04, [r.x, r.w]);
+  { const st = klapanDefaults(m), sim = klapanSim(m); st.faults.add('stick'); const xs = new Set(); for (let i = 0; i < 3000; i++) { st.I = 4 + 16 * (0.5 + 0.4 * Math.sin(i * 0.004)); xs.add(sim.step(st, 0.02, V).x.toFixed(3)); }
+    ok('клапан: заедание штока — ход ступеньками (мало разных положений)', xs.size < 120, xs.size); }
+  ok('клапан: равнопроцентная — 50 % хода ≈ 14 % расхода, закрыт — 0', near(harFlow(0.5, 1), Math.pow(50, -0.5), 1e-9) && harFlow(0, 1) === 0 && harFlow(0.5, 0) === 0.5);
+  ok('клапан: шкала манометров не меньше 1,25 питания', gaugeScale(2) === 2.5 && gaugeScale(7) === 10);
+  // прежние виды не перехвачены: расходомеры, газоанализатор, датчики (вид по их документам — выше)
+  ok('клапан: тепловой расходомер с «регулирующим клапаном» в тексте остаётся тепловым', M3.analyze(doc('РЭ t-mass 300', 'Proline t-mass I 300 HART\nРасходомер-счетчик термально-массовый\nПеред регулирующим клапаном нужен прямой участок.')).template === 'rashodomer-termo');
+  ok('клапан: газоанализатор с реле на исполнительные механизмы остаётся газоанализатором', M3.analyze(doc('Газоанализатор', 'Газоанализатор стационарный. Реле управляют исполнительными механизмами. Диапазон 0–100 % НКПР.')).template === 'gazoanalizator');
+}
+// ---------- показывающий манометр (18.12): вид по тексту документа, конструкция, расчёт стрелки ----------
+{
+  const { manoSim, manoDefaults, KIN, scaleOf } = await import('../js/model3d/sim/manometr.js');
+  const mp = doc('Манометр показывающий МП4-У', 'Манометры показывающие МП4-У. Чувствительный элемент — трубчатая пружина (трубка Бурдона).\nДиапазон показаний 0...1,6 МПа\nКласс точности 1,5\nДиаметр корпуса 100 мм\nШтуцер радиальный М20х1,5');
+  const a = an(mp, 'manometr');
+  ok('манометр: шкала, класс, диаметр из документа', a.found.range.lo === 0 && a.found.range.hi === 1.6 && a.found.range.unit === 'МПа' && a.found.cls.v === 1.5 && a.found.D.v === 100, a.found);
+  ok('манометр: трубка Бурдона, радиальный штуцер, единица — конструкция со строкой', a.found.cons.el.v === 0 && a.found.cons.shtu.v === 0 && a.found.cons.ed.v === 'МПа' && /^текст документа: «/.test(a.found.cons.el.src), a.found.cons);
+  const nap = an(doc('Тягонапоромер ТНМП-52', 'Тягонапоромеры сильфонные. Чувствительный элемент — сильфон.\nДиапазон показаний от -1,6 до 1,6 кПа\nОсевой штуцер'), 'manometr');
+  ok('напоромер: сильфон, осевой штуцер, шкала −1,6…1,6 кПа', nap.found.cons.el.v === 1 && nap.found.cons.shtu.v === 1 && nap.found.range.lo === -1.6 && nap.found.range.unit === 'кПа', nap.found);
+  ok('манометр цифровой — датчик давления, не стрелочный манометр', M3.analyze(doc('Манометр цифровой ДМ5002', 'Манометр цифровой электронный. Диапазон 0...10 МПа, преобразователь давления, индикатор.')).template === 'datchik-davleniya');
+  ok('дифманометр — перепадчик, не стрелочный манометр', M3.analyze(doc('Дифманометр ДСП-4', 'Дифманометр показывающий сильфонный для измерения перепада давления.')).template === 'pdt-koplanarnyj');
+  ok('образцовый и грузопоршневой манометр в РЭ датчика не перехватывают вид', M3.analyze(doc('Датчик давления', 'Датчики давления Метран-150. Датчик избыточного давления. Поверка: образцовый манометр, грузопоршневой манометр, эталонный манометр.')).template === 'datchik-davleniya');
+  ok('манометрический термометр — не манометр', M3.analyze(doc('Термометр манометрический', 'Термометр манометрический показывающий: термобаллон, капилляр, манометрическая пружина.')).template !== 'manometr');
+  const m = M3.buildModel(a);
+  ok('модель манометра: пределы, класс и диаметр — в параметры шаблона, расчёт по ним', m.values.Pv.v === 1.6 && m.values.kl.v === 1.5 && m.values.D.v === 100 && m.signal.hi.v === 1.6 && m.signal.unit === 'МПа');
+  const t = tplOf('manometr'), lib = await loadLib(t, detIO), ids = allPicks(t, lib);
+  ok('manometr: шаги «Принцип работы» есть и ссылаются на детали шаблона', t.principle.length >= 3 && t.principle.every(st => [...st.focus, ...(st.ctx || []), ...(st.hl || [])].every(x => ids.has(x))));
+  ok('manometr: связи деталей у неисправностей и параметров', t.faults.every(f => f.parts.every(p => ids.has(p))) && t.params.every(p => p.parts.every(q => ids.has(q))));
+  // расчёт: давление → деформация → стрелка на 270°
+  const sim = manoSim(m), st = manoDefaults(m), vals = { Pn: 0, Pv: 1.6, kl: 1.5, el: 0 };
+  const go = (p, n = 200) => { st.p = p; let r; for (let i = 0; i < n; i++) r = sim.step(st, 0.02, vals); return r; };
+  let r = go(0.8);
+  ok('манометр: середина шкалы → стрелка 135°, показание 0,8', near(r.deg, 135, 0.1) && near(r.reading, 0.8, 0.001), [r.deg, r.reading]);
+  ok('манометр: деформация пропорциональна давлению', near(go(1.2).e / go(0.4).e, 3, 1e-6));
+  r = go(2.0); ok('манометр: выше шкалы — стрелка у упора, состояние «вне шкалы»', r.state === 'range' && r.f <= 1.04 + 1e-9 && r.f > 1, [r.state, r.f]);
+  go(0.5); st.faults.add('clog'); r = go(1.4); st.faults.clear();
+  ok('манометр: засор штуцера — стрелка застыла', near(r.reading, 0.5, 0.01), r.reading);
+  st.faults.add('zero'); r = go(0); st.faults.clear(); ok('манометр: стрелка смещена — без давления +3 % шкалы', near(r.reading, 0.048, 0.002), r.reading);
+  ok('манометр: допуск по классу 1,5 на шкале 1,6 — ±0,024', near(go(1).err, 0.024, 1e-9));
+  ok('шкала 0…1,6: деления по 0,2, цена деления 0,05', near(scaleOf(0, 1.6).step, 0.2, 1e-9) && near(scaleOf(0, 1.6).div, 0.05, 1e-9), scaleOf(0, 1.6));
+  // кинематика деталей: сектор и трибка в зацеплении, стрелка 270° на шкалу
+  const k = KIN(1);
+  ok('механизм: стрелка на всю шкалу — 270°, сектор — 270° / G', near(k.needleDeg(1), -270) && near(k.sectorDeg(1) * k.G, 270));
+  ok('трубка: давление разгибает трубку (конец смещается), разрежение — скручивает', k.tube(k.L, 1).p[1] > k.tube(k.L, 0).p[1] && k.tube(k.L, -0.5).p[1] < k.tube(k.L, 0).p[1]);
+  ok('трубка: начало (в держателе) не смещается', Math.hypot(k.tube(0, 1).p[0] - k.tube(0, 0).p[0], k.tube(0, 1).p[1] - k.tube(0, 0).p[1]) < 1e-9);
+}
+
+
+// «Схема» (viewer.setScheme): секция scheme шаблона — только про вид: view, cut, hide, show, labels
+{
+  const VIEWS = ['front', 'side', 'top'];
+  for (const id of ['pdt-koplanarnyj', 'datchik-davleniya', 'rashodomer-uz', 'rashodomer-vihr', 'rashodomer-termo', 'gazoanalizator', 'termopreobrazovatel', 'klapan-pozicioner', 'manometr']) {
+    const t = tplOf(id);
+    ok(`${id}: есть секция «Схема»`, !!t.scheme);
+    if (!t.scheme) continue;
+    const sc = t.scheme, ids = await picksOf(t), names = ['hide', 'show', 'labels'];
+    ok(`${id}: схема — вид из ${VIEWS.join(' / ')}`, sc.view === undefined || VIEWS.includes(sc.view), sc.view);
+    ok(`${id}: схема — сечение: число, выражение или false`, sc.cut === undefined || sc.cut === false || typeof sc.cut === 'number' || typeof sc.cut === 'string', sc.cut);
+    ok(`${id}: схема — только известные поля`, Object.keys(sc).every(k => ['view', 'cut', 'hide', 'show', 'labels'].includes(k)), Object.keys(sc));
+    const unknown = names.flatMap(n => (sc[n] || []).filter(x => !ids.has(x)).map(x => n + ':' + x));
+    ok(`${id}: схема — hide / show / labels ссылаются на детали шаблона`, names.every(n => sc[n] === undefined || Array.isArray(sc[n])) && !unknown.length, unknown);
+    ok(`${id}: схема — деталь не скрыта и не показана одновременно, подписи не у скрытых`, !(sc.hide || []).some(x => (sc.show || []).includes(x) || (sc.labels || []).includes(x)));
+  }
+}
 console.log(bad ? `\nОшибок: ${bad}` : '\nВсё сходится');
 process.exit(bad ? 1 : 0);
