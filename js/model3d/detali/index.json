@@ -14,6 +14,10 @@
     { "id": "suzhayushchee-ustrojstvo", "gen": "suzhayushchee-ustrojstvo" },
     { "id": "truba-s-flancami", "gen": "truba-s-flancami" },
     { "id": "tablichka", "gen": "tablichka" },
-    { "id": "ventil-igolchatyj", "gen": "ventil-igolchatyj" }
+    { "id": "ventil-igolchatyj", "gen": "ventil-igolchatyj" },
+    { "id": "protochnaya-chast", "gen": "protochnaya-chast" },
+    { "id": "telo-obtekaniya", "gen": "telo-obtekaniya" },
+    { "id": "sensor-vihrej", "gen": "sensor-vihrej" },
+    { "id": "stojka", "gen": "stojka" }
   ]
 }

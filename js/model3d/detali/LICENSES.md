@@ -17,6 +17,10 @@
 | truba-s-flancami | типовое | фланцы: EN 1092-1 PN6 тип 01 (плоский приварной) — наружный диаметр D, окружность болтов k, отверстия d2, число болтов, толщина b по DN | **BOLTS**, data/flanges.blt, класс plateflange — автор Fabrizio Pollastri, лицензия **MIT** (https://github.com/boltsparts/BOLTS; в BOLTS источник таблицы — zetamec.com). Таблица перенесена в js/model3d/detali.js (EN1092_PN6_T01). Другие PN, ГОСТ 33259, ASME B16.5 — таблиц с совместимой лицензией нет, не проверено |
 | tablichka | типовое | не проверено | — |
 | ventil-igolchatyj | типовое, не из документа | не проверено | — |
+| protochnaya-chast | типовое, не из документа | d, L, D, K, C — параметры шаблона (по умолчанию инструкция VFD, DN100, 1,0 МПа, с. 16); число и диаметр болтов, прилив, гнездо — не проверено | — |
+| telo-obtekaniya | трапециевидное сечение — типовое, не из документа | ширина встречной грани — параметр шаблона (документ или ввод); остальное — не проверено | — |
+| sensor-vihrej | типовое, не из документа | не проверено | — |
+| stojka | типовое, не из документа | длина — из высоты прибора (шаблон); остальное — не проверено | — |
 
 ## Сторонний код
 - three.js r170 (MIT) — js/vendor/three; для деталей добавлены из examples/jsm: RoomEnvironment, RoundedBoxGeometry, BufferGeometryUtils, EffectComposer, RenderPass, ShaderPass, OutlinePass, OutputPass, Pass, MaskPass, CopyShader, OutputShader (см. js/vendor/three/SOURCES.txt).
