@@ -15,7 +15,7 @@
   --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
   --onacc:#07101b;--press:#132033;--toast:#132033;--toasterr:#241418;--track:#1b2a3e;--shade:rgba(3,8,14,.62);--glass:rgba(17,26,39,.86);
   --acchi:#7db5ff;--knob:#edf4ff;
-  /* формы и размеры — общие для справочника (index.html) и 3D-стенда (3d.html) */
+  /* формы и размеры — справочника (index.html) */
   --r-xs:8px;--r-sm:10px;--r:12px;--r-lg:20px;--r-pill:999px;
   --h-touch:44px;--h-ico:40px;--h-chip:34px;
   --fs-cap:11px;--fs-sm:12.5px;--fs-btn:14.5px;--fs-body:15px;--fs-h:19px;
@@ -366,8 +366,6 @@ details.more .lbl:first-of-type{margin-top:2px}
 .toast button{min-height:34px;padding:0 10px;border-color:var(--softline);background:var(--soft);color:var(--acc2);font-size:13px}
 body.ocr-on .toast{bottom:calc(150px + var(--safe-b))}
 body.sheet-on .toast{top:calc(12px + var(--safe-t));bottom:auto;z-index:70}
-/* ссылка-кнопка (Настройки → 3D-модели) */
-.btnlink{display:flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border-radius:var(--r);border:1px solid var(--softline);background:var(--soft);color:var(--acc2);font-weight:750;font-size:14.5px;text-decoration:none}
 
 /* ---------- справка (как в Tag list): вкладки сверху, страницы листаются свайпом, точки внизу ---------- */
 .help-bg{z-index:60}
@@ -405,18 +403,10 @@ body.sheet-on .toast{top:calc(12px + var(--safe-t));bottom:auto;z-index:70}
 .flip circle.d{fill:currentColor;stroke:none}
 @keyframes coin{0%,35.7%{transform:rotateY(0)}50%,85.7%{transform:rotateY(180deg)}100%{transform:rotateY(360deg)}}
 
-/* ---------- 3D-модели и обмен: строки-карточки в шторках ---------- */
-.m3{display:grid;gap:6px;margin:4px 0 2px}
-.m3 .item{min-height:58px}
-.m3 .badge.d3{color:var(--acc2);background:var(--soft);border-color:var(--softline)}
-.cand{border:1px solid var(--line);border-radius:var(--r);background:var(--deep);padding:10px 11px}
-.cand+.cand{margin-top:6px}
-.cand b{display:block;font-size:14.5px}
-.cand .why{margin:4px 0 8px;color:var(--dim);font-size:12.5px;line-height:1.35}
-.cand .why span{display:inline-block;margin:2px 4px 0 0}
-.cand.no{opacity:.75}
-.cand .row{gap:6px}
-.cand .row button{flex:1 1 auto;min-height:var(--h-ico);padding:0 11px;font-size:13.5px;white-space:nowrap}
+/* ---------- принцип и обмен: строки-карточки в шторках ---------- */
+.plist{display:grid;gap:6px;margin:4px 0 2px}
+.plist .item{min-height:58px}
+.plist .badge.pr{color:var(--acc2);background:var(--soft);border-color:var(--softline)}
 .chk{display:flex;align-items:flex-start;gap:10px;padding:10px 11px;border:1px solid var(--line);border-radius:var(--r);background:var(--deep);font-size:14px;font-weight:700;cursor:pointer}
 .chk input{width:20px;height:20px;min-height:0;margin:1px 0 0;accent-color:var(--acc);flex:none}
 .chk small{display:block;color:var(--dim);font-size:12px;font-weight:400;margin-top:2px}
@@ -424,20 +414,21 @@ body.sheet-on .toast{top:calc(12px + var(--safe-t));bottom:auto;z-index:70}
 .sheet .urlrow input{flex:1}
 @media (prefers-reduced-motion:reduce){.how.isNew,.flip{animation:none}}
 
-/* ---------- общие элементы справочника и 3D-стенда ---------- */
-/* вкладки-сегменты (справка, 3D-стенд): подложка глубокого фона, выбранная — карточка с рамкой акцента */
-.segtabs{display:flex;gap:4px;padding:3px;border:1px solid var(--line);border-radius:var(--r);background:var(--deep)}
-.segtabs>button{flex:1 1 auto;min-height:var(--h-chip);padding:0 8px;border:0;border-radius:9px;background:transparent;color:var(--dim);font-size:13px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.segtabs>button[aria-selected=true]{background:var(--card);color:var(--acc2);box-shadow:0 0 0 1px var(--softline)}
-/* переключатель: дорожка 48×28, поле касания 44 px; включён — красный (неисправность) */
-.sw{position:relative;flex:none;width:48px;min-width:48px;height:28px;min-height:28px;padding:0;border-radius:var(--r-pill);background:var(--line2);border:0}
-.sw::before{content:"";position:absolute;inset:-8px -2px}
-.sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--knob);box-shadow:0 1px 3px rgba(0,0,0,.35);transition:left .15s var(--ease)}
-.sw[aria-pressed=true]{background:var(--err)}.sw[aria-pressed=true]::after{left:23px;background:#fff}
-/* свёрнутый блок панели: подпись как у «Дополнительно», стрелка-уголок справа */
-details.panel>summary{display:flex;align-items:center;gap:8px;min-height:var(--h-touch);margin:-13px -12px;padding:0 12px;cursor:pointer;list-style:none;color:var(--dim);font-size:var(--fs-cap);font-weight:750;letter-spacing:.09em;text-transform:uppercase}
-details.panel>summary::-webkit-details-marker{display:none}
-details.panel>summary::after{content:"";margin-left:auto;width:7px;height:7px;border-right:2px solid var(--acc2);border-bottom:2px solid var(--acc2);transform:rotate(45deg) translateY(-2px);transition:transform .2s var(--ease)}
-details.panel[open]>summary{margin-bottom:0}
-details.panel[open]>summary::after{transform:rotate(-135deg) translateY(-1px)}
-details.panel>:not(summary){animation:fade .22s ease}
+/* ---------- принцип в 2D: картинка из документа, шаги, разметка ---------- */
+#princip{zoom:1}   /* без масштаба A−/A+: касание по картинке должно попадать в точку */
+.pstage{display:grid;place-items:center;min-height:180px;border:1px solid var(--line);border-radius:var(--r);background:#fff;overflow:hidden}
+.pstage canvas{display:block;max-width:100%}
+.pstage canvas.edit{cursor:crosshair;touch-action:manipulation}
+#pMode{flex:none;min-height:var(--h-ico);padding:0 12px;font-size:13.5px}
+#princip .pnav{margin-top:10px}
+#pEdit{display:grid;gap:10px;margin-top:12px}
+#pEdit[hidden]{display:none}
+#pEdit .fhint,#pEdit .lbl{margin:0}
+#pEdit .row{flex-wrap:wrap}
+.ptext{margin:12px 2px;font-size:15px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.pcolors{display:flex;gap:10px}
+.pcolors button{width:40px;height:40px;min-height:40px;padding:0;border:3px solid var(--card);border-radius:50%;background:var(--c)}
+.pcolors button[aria-pressed=true]{box-shadow:0 0 0 2px var(--acc)}
+.pthumbs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0}
+.pthumbs button{display:grid;gap:4px;justify-items:center;padding:5px;font-size:12px}
+.pthumbs canvas{width:100%;aspect-ratio:.707;object-fit:contain;background:#fff;border-radius:6px}

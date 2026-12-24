@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>ТОиР-справочник</title>
-<meta name="description" content="Личный офлайн-справочник специалиста ТОиР и КИПиА: библиотека документов, заметки, неисправности, 3D-модели приборов и поиск по вопросу своими словами">
+<meta name="description" content="Личный офлайн-справочник специалиста ТОиР и КИПиА: библиотека документов, заметки, неисправности, принцип работы в 2D по картинкам из документов и поиск по вопросу своими словами">
 <meta name="theme-color" content="#07101b">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/favicon-64.png">
@@ -33,7 +33,7 @@
       <button class="tool" id="openSearch" type="button" aria-label="Поиск по библиотеке"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></button>
       <button class="tool" id="zoomOut" type="button" aria-label="Мельче"><svg viewBox="0 0 24 24"><path d="M3 18.5 8 6l5 12.5M4.8 14h6.4"/><path d="M15.5 12h6"/></svg></button>
       <button class="tool" id="zoomIn" type="button" aria-label="Крупнее"><svg viewBox="0 0 24 24"><path d="M3 18.5 8 6l5 12.5M4.8 14h6.4"/><path d="M15.5 12h6M18.5 9v6"/></svg></button>
-      <button class="tool" id="open3d" type="button" aria-label="3D-модели приборов"><svg viewBox="0 0 24 24"><path d="M12 2.8 4 7.3v9.4l8 4.5 8-4.5V7.3z"/><path d="M4 7.3 12 12l8-4.7M12 12v9.2"/></svg></button>
+      <button class="tool" id="openPrincip" type="button" aria-label="Принцип работы в 2D"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M6.5 14.5c2-5 4-5 5.5-2s3.5 3 5.5-2"/><path d="m14.8 9.8 2.9.4.2 2.9"/></svg></button>
       <button class="tool" id="openSend" type="button" aria-label="Отправить и принять"><svg viewBox="0 0 24 24"><path d="M21.5 2.5 10.8 13.2"/><path d="m21.5 2.5-6.8 19-3.9-8.3-8.3-3.9Z"/></svg></button>
       <button class="tool" id="openSettings" type="button" aria-label="Настройки"><svg viewBox="0 0 24 24"><path d="M18.79 9.92 L21.09 10.56 L21.09 13.44 L18.79 14.08 L18.27 15.33 L19.44 17.41 L17.41 19.44 L15.33 18.27 L14.08 18.79 L13.44 21.09 L10.56 21.09 L9.92 18.79 L8.67 18.27 L6.59 19.44 L4.56 17.41 L5.73 15.33 L5.21 14.08 L2.91 13.44 L2.91 10.56 L5.21 9.92 L5.73 8.67 L4.56 6.59 L6.59 4.56 L8.67 5.73 L9.92 5.21 L10.56 2.91 L13.44 2.91 L14.08 5.21 L15.33 5.73 L17.41 4.56 L19.44 6.59 L18.27 8.67Z"/><circle cx="12" cy="12" r="3"/></svg></button>
     </nav>
@@ -125,6 +125,19 @@
   <div class="dock"><button class="primary" id="eSave" type="button"><span id="eSaveT">Сохранить</span><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div>
 </section>
 
+<!-- Принцип в 2D: картинка из документа, движение поверх неё, шаги; разметка -->
+<section class="screen" id="princip" hidden aria-labelledby="pName">
+  <div class="bar"><button class="ico back" type="button" aria-label="Назад"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <div class="bar-t"><b id="pName"></b><span id="pMeta"></span></div>
+    <button id="pMode" type="button"></button></div>
+  <div class="wrap">
+    <div class="pstage" id="pStage"><canvas id="pCanvas" role="img" aria-label="Принцип работы на картинке из документа"></canvas></div>
+    <div class="pnav"><button id="pPrev" type="button" aria-label="Предыдущий шаг">‹</button><span class="mono" id="pPg"></span><button id="pNext" type="button" aria-label="Следующий шаг">›</button><button id="pPlay" type="button"></button></div>
+    <p class="ptext" id="pText"></p>
+    <div id="pEdit" class="form" hidden></div>
+  </div>
+</section>
+
 <!-- Настройки -->
 <section class="screen" id="setScreen" hidden aria-label="Настройки">
   <div class="bar"><button class="ico back" type="button" aria-label="Назад"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
@@ -168,7 +181,7 @@
 <script src="js/search/engine.js"></script>
 <script src="js/ocr/ocr.js"></script>
 <script src="js/biblioteka.js"></script>
-<script src="js/model3d/analiz.js"></script>
+<script src="js/princip.js"></script>
 <script src="js/spravochnik.js"></script>
 </body>
 </html>

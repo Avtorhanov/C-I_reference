@@ -127,64 +127,35 @@
     }
     return out;
   }
-  // преобладающий насыщенный цвет участка (корпус на фото): номер цвета модели (как PAINTS в js/model3d/viewer.js) и доля точек
-  function paintOf(g, x, y, w, h) {
-    if (w < 8 || h < 8) return null;
-    const d = g.getImageData(x, y, w, h).data, cnt = { 0: 0, 1: 0, 3: 0, 4: 0, 6: 0 }; let n = 0;
-    for (let i = 0; i < d.length; i += 16) {
-      const r = d[i] / 255, gg = d[i + 1] / 255, b = d[i + 2] / 255, mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), v = mx, sat = mx ? (mx - mn) / mx : 0;
-      if (mn > 0.9) continue;   // белый фон страницы и фото не считаем
-      n++;
-      if (sat < 0.38 || v < 0.28) continue;
-      let hue = mx === mn ? 0 : mx === r ? 60 * (((gg - b) / (mx - mn)) % 6) : mx === gg ? 60 * ((b - r) / (mx - mn) + 2) : 60 * ((r - gg) / (mx - mn) + 4); if (hue < 0) hue += 360;
-      const k = hue < 14 || hue >= 340 ? 3 : hue < 38 ? 6 : hue < 68 ? 1 : hue < 170 ? 4 : hue < 255 ? 0 : -1;
-      if (k >= 0) cnt[k]++;
+  // картинка для «Принципа в 2D»: страница документа целиком (или фото) на холсте и рамка рисунка на ней в долях страницы.
+  // Рамка — по растровым картинкам страницы, у чертежа — по непустым точкам без полей; пользователь может поменять её сам.
+  async function pagePicture(doc, p, width = 1600) {
+    const buf = doc && await fileOf(doc.id); if (!buf) return null;
+    const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+    if (doc.kind === 'image') {
+      const bmp = await createImageBitmap(new Blob([buf], { type: doc.mime || 'image/jpeg' })), k = Math.min(1, width / bmp.width, Math.sqrt(8e6 / (bmp.width * bmp.height)));
+      c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k)); g.drawImage(bmp, 0, 0, c.width, c.height); if (bmp.close) bmp.close();
+      return { canvas: c, box: [0, 0, 1, 1] };
     }
-    const top = Object.entries(cnt).sort((a, b) => b[1] - a[1]);
-    if (n < 200 || top[0][1] / n < 0.08 || top[0][1] < 1.6 * top[1][1]) return null;
-    return { i: +top[0][0], share: +(top[0][1] / n).toFixed(3) };
-  }
-  // картинки устройства для 3D-модели: страницы из разбора документа (рисунок с подписями деталей, «внешний вид», обложка).
-  // Снимок шириной до 640 точек, обрезанный по растровым картинкам страницы, а у чертежа — по рисунку без полей и колонтитулов.
-  // Обложка берётся, только если на ней фото (картинки на 10 % страницы и больше). Цвет корпуса — по фото. Модель данных не меняется:
-  // справочник кладёт результат рядом с 3D-моделью (localStorage toir-3d-pics-<id>). → [{ p, src, photo, color }]
-  async function picturesFromPdf(pdf, wanted, max = 3) {
-    const out = [];
-    for (const p of wanted) {
-      if (out.length >= max || p < 1 || p > pdf.numPages) continue;
-      try {
-        const page = await pdf.getPage(p), v1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: Math.min(2, 900 / v1.width) });
-        // картинки от 3 % страницы; фон на всю страницу (подложка, скан) рамкой не считается
-        const rects = (await imageRects(page, vp)).filter(r => { const a = (r[2] - r[0]) * (r[3] - r[1]) / (vp.width * vp.height); return a > 0.03 && a < 0.85; });
-        const cover = rects.reduce((a, r) => a + (r[2] - r[0]) * (r[3] - r[1]), 0) / (vp.width * vp.height);
-        if (p === 1 && cover < 0.1) { page.cleanup(); continue; }
-        const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
-        const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-        await page.render({ canvasContext: g, viewport: vp }).promise; page.cleanup();
-        let box;
-        if (rects.length && cover >= 0.08) {
-          const big = Math.max(...rects.map(r => (r[2] - r[0]) * (r[3] - r[1]))), use = rects.filter(r => (r[2] - r[0]) * (r[3] - r[1]) >= big * 0.2);
-          box = [Math.min(...use.map(r => r[0])), Math.min(...use.map(r => r[1])), Math.max(...use.map(r => r[2])), Math.max(...use.map(r => r[3]))];
-        } else {   // чертёж: рамка непустых точек без верхних и нижних 6 % страницы
-          const y0 = Math.floor(c.height * 0.06), y1 = Math.floor(c.height * 0.94), d = g.getImageData(0, y0, c.width, y1 - y0).data;
-          let bx0 = c.width, by0 = c.height, bx1 = 0, by1 = 0;
-          for (let y = 0; y < y1 - y0; y += 2) for (let x = 0; x < c.width; x += 2) { const i = (y * c.width + x) * 4; if (d[i] < 225 || d[i + 1] < 225 || d[i + 2] < 225) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y + y0 < by0) by0 = y + y0; if (y + y0 > by1) by1 = y + y0; } }
-          box = bx1 > bx0 ? [bx0, by0, bx1, by1] : [0, 0, c.width, c.height];
-        }
-        const pad = 6, x0 = Math.max(0, Math.floor(box[0] - pad)), yy0 = Math.max(0, Math.floor(box[1] - pad)), x1 = Math.min(c.width, Math.ceil(box[2] + pad)), yy1 = Math.min(c.height, Math.ceil(box[3] + pad));
-        const color = rects.length ? paintOf(g, x0, yy0, x1 - x0, yy1 - yy0) : null;
-        const k = Math.min(1, 640 / (x1 - x0)), o = document.createElement('canvas'); o.width = Math.max(1, Math.round((x1 - x0) * k)); o.height = Math.max(1, Math.round((yy1 - yy0) * k));
-        o.getContext('2d').drawImage(c, x0, yy0, x1 - x0, yy1 - yy0, 0, 0, o.width, o.height);
-        out.push({ p, src: o.toDataURL('image/jpeg', 0.72), photo: rects.length > 0, color });
-        c.width = c.height = 0;
-      } catch (e) { if (window.TOIR_DEBUG) console.error("docPictures", p, e && e.message); }
+    if (doc.kind !== 'pdf' || !PDF()) return null;
+    const pdf = await pdfOf(doc.id, buf); if (p < 1 || p > pdf.numPages) return null;
+    const page = await pdf.getPage(p), v1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: Math.min(width / v1.width, Math.sqrt(8e6 / (v1.width * v1.height))) });
+    c.width = Math.floor(vp.width); c.height = Math.floor(vp.height); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: g, viewport: vp }).promise;
+    // картинки от 3 % страницы; фон на всю страницу (подложка, скан) рамкой не считается
+    const S = c.width * c.height, area = r => (r[2] - r[0]) * (r[3] - r[1]), rects = (await imageRects(page, vp)).filter(r => area(r) > 0.03 * S && area(r) < 0.85 * S);
+    let b = [0, 0, c.width, c.height];
+    if (rects.length && rects.reduce((a, r) => a + area(r), 0) >= 0.08 * S) {
+      const big = Math.max(...rects.map(area)), use = rects.filter(r => area(r) >= big * 0.2);
+      b = [Math.min(...use.map(r => r[0])), Math.min(...use.map(r => r[1])), Math.max(...use.map(r => r[2])), Math.max(...use.map(r => r[3]))];
+    } else {
+      const y0 = Math.floor(c.height * 0.06), y1 = Math.floor(c.height * 0.94), d = g.getImageData(0, y0, c.width, y1 - y0).data;
+      let bx0 = c.width, by0 = c.height, bx1 = 0, by1 = 0;
+      for (let y = 0; y < y1 - y0; y += 2) for (let x = 0; x < c.width; x += 2) { const i = (y * c.width + x) * 4; if (d[i] < 225 || d[i + 1] < 225 || d[i + 2] < 225) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y + y0 < by0) by0 = y + y0; if (y + y0 > by1) by1 = y + y0; } }
+      if (bx1 > bx0 && by1 > by0) b = [bx0, by0, bx1, by1];
     }
-    return out;
-  }
-  async function docPictures(doc, wanted, max) {
-    if (!doc || doc.kind !== 'pdf' || !PDF()) return [];
-    const buf = await fileOf(doc.id); if (!buf) return [];
-    return picturesFromPdf(await pdfOf(doc.id, buf), wanted, max);
+    const pad = c.width * 0.008, fr = (v, n) => Math.min(1, Math.max(0, v / n));
+    return { canvas: c, box: [fr(b[0] - pad, c.width), fr(b[1] - pad, c.height), fr(b[2] + pad, c.width), fr(b[3] + pad, c.height)] };
   }
   function markHeadings(pages, sizes) {
     let body = 0, most = 0;
@@ -517,6 +488,8 @@
     for (const inc of list || []) {
       if (!inc || !inc.id || !inc.kind || !Array.isArray(inc.pages)) continue;
       const file = inc.file ? unb64(inc.file) : null, d = {}; for (const k of Object.keys(inc)) if (k !== 'file' && !DROP.has(k)) d[k] = inc[k];
+      // сцена «Принцип в 2D» из чужого файла — только после проверки
+      if (d.princip !== undefined) { const p = window.Princip && window.Princip.clean(d.princip, d.pages.length || 1); if (p) d.princip = p; else delete d.princip; }
       const ex = docs.get(d.id);
       if (!ex) {
         docs.set(d.id, d); E.addDoc(d); if (file) { files.set(d.id, file); st.files++; }
@@ -524,12 +497,13 @@
       }
       const newer = (d.changed || d.added || 0) > (ex.changed || ex.added || 0);
       if (newer) {
-        for (const k of ['name', 'note', 'section', 'device', 'pages', 'changed', 'ocr', 'ocrLines', 'ocrPlan', 'ocrAt']) if (d[k] !== undefined) ex[k] = d[k];
+        for (const k of ['name', 'note', 'section', 'device', 'pages', 'changed', 'ocr', 'ocrLines', 'ocrPlan', 'ocrAt', 'princip']) if (d[k] !== undefined) ex[k] = d[k];
         E.addDoc(ex); st.updated++;
       } else st.same++;
+      const addP = !newer && d.princip && !ex.princip; if (addP) ex.princip = d.princip;
       const needFile = file && !ex.src && !(await fileOf(ex.id));
       if (needFile) { files.set(ex.id, file); st.files++; }
-      if (newer || needFile) await save(ex, needFile ? file : null);
+      if (newer || needFile || addP) await save(ex, needFile ? file : null);
     }
     changed();
     return st;
@@ -564,7 +538,7 @@
   }
 
   window.Biblioteka = {
-    E, docs, on, init, addFiles, saveNote, update, remove, restore, fileOf, pdfOf, vpRect, isImage, native, relink, refreshLinked, docPictures, picturesFromPdf,
+    E, docs, on, init, addFiles, saveNote, update, remove, restore, fileOf, pdfOf, vpRect, isImage, native, relink, refreshLinked, pagePicture,
     get hasPdf() { return !!PDF(); }, get hasOcr() { return !!OCR(); },
     get engine() { return engPref; }, setEngine, recognizeDoc, recognizeAll, recognizePage, stopOcr, ocrPending, inQueue,
     get synonyms() { return synActive; }, setSynonyms, DEFAULT_SYNONYMS, exportText, bundleDocs, mergeDocs, mergeSynonyms, saveFile,

@@ -1,8 +1,0 @@
-three.js r170 (MIT), https://github.com/mrdoob/three.js, тег r170:
-  build/three.module.min.js — как есть;
-  examples/jsm/controls/OrbitControls.js — импорт "three" заменён на "./three.module.min.js" (без importmap).
-  examples/jsm (18.12.2026, для библиотеки деталей) — в js/vendor/three/jsm/ с той же раскладкой папок, импорт "three"
-  заменён на "../../three.module.min.js": environments/RoomEnvironment.js, geometries/RoundedBoxGeometry.js,
-  utils/BufferGeometryUtils.js, postprocessing/{EffectComposer,RenderPass,ShaderPass,OutlinePass,OutputPass,Pass,MaskPass}.js,
-  shaders/{CopyShader,OutputShader}.js. Взяты из пакета npm three@0.170.0 (build/three.module.min.js в нём совпадает
-  с лежащим здесь по md5).

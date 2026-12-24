@@ -3,14 +3,14 @@
    приборы и материалы. Иконка поиска открывает экран поиска с подсказками; найденное открывается в просмотре,
    страница по нажатию — на весь экран (щипок, два касания, свайп). Данные и поиск — js/biblioteka.js.
    Назад (кнопка телефона, жест, «‹») закрывает верхний экран: каждый экран и шторка — шаг истории браузера.
-   Меню в шапке: скачать по ссылке, поиск, A− и A+, 3D-модели, отправить и принять (пакет .toir.json), настройки;
+   Меню в шапке: скачать по ссылке, поиск, A− и A+, принцип в 2D, отправить и принять (пакет .toir.json), настройки;
    справа вверху — светлая или тёмная тема, в строке состояния — «Как это работает» (справка, как в Tag list).
    Экраны и шторки открываются и закрываются плавно (класс .out перед hidden).
    Файл: js/spravochnik.js. */
 (function () {
   'use strict';
   const B = window.Biblioteka, { esc, tokenize, stem, family, shiftedCyr, unshiftCyr } = window.OfflineSearch;
-  const E = B.E, docs = B.docs, M3 = window.Model3D || null;
+  const E = B.E, docs = B.docs, PR = window.Princip;
   const $ = s => document.querySelector(s);
   const NONE = '\u0000';                                         // «Без раздела»
   const ru = (a, b) => String(a).localeCompare(String(b), 'ru', { numeric: true });
@@ -37,7 +37,7 @@
     img: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 16-5-5-8 8"/></svg>',
     wrench: '<svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.1L3.5 17.2a1.8 1.8 0 0 0 2.6 2.6l5.8-5.8a4 4 0 0 0 5.1-5.4l-2.4 2.4-2.3-.5-.5-2.3z"/></svg>',
     folder: '<svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v10H3z"/><path d="M12 12v4M10 14h4"/></svg>',
-    d3: '<svg viewBox="0 0 24 24"><path d="M12 2.8 4 7.3v9.4l8 4.5 8-4.5V7.3z"/><path d="M4 7.3 12 12l8-4.7M12 12v9.2"/></svg>',
+    pr: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M6.5 14.5c2-5 4-5 5.5-2s3.5 3 5.5-2"/><path d="m14.8 9.8 2.9.4.2 2.9"/></svg>',
     send: '<svg viewBox="0 0 24 24"><path d="M21.5 2.5 10.8 13.2"/><path d="m21.5 2.5-6.8 19-3.9-8.3-8.3-3.9Z"/></svg>',
     save: '<svg viewBox="0 0 24 24"><path d="M12 3.5v11"/><path d="m7.5 10 4.5 4.5 4.5-4.5"/><path d="M4.5 15.5v1.8A2.7 2.7 0 0 0 7.2 20h9.6a2.7 2.7 0 0 0 2.7-2.7v-1.8"/></svg>',
     inbox: '<svg viewBox="0 0 24 24"><path d="M3.5 13.5h5l1.5 2.5h4l1.5-2.5h5"/><path d="M5.5 5h13l2 8.5V19H3.5v-5.5z"/><path d="M12 3v7M9.5 7.5 12 10l2.5-2.5"/></svg>',
@@ -313,11 +313,10 @@
       const part = list.filter(d => kindOf(d) === k).sort((a, b) => ru(a.name, b.name)); if (!part.length) continue;
       html += `<div class="group-h"><span>${l}</span><span class="mono">${part.length}</span></div><div class="list">${part.map(d => itemHtml(d)).join('')}</div>`;
     }
-    // 3D: документ прибора, вид которого узнан, а если не узнан ни у одного — выбор вида по первому документу
-    const ds3 = M3 ? list.filter(d => d.kind !== 'note') : [], a3 = ds3.map(d => M3.analyze(d)).find(a => a && a.ok) || (ds3[0] ? M3.analyze(ds3[0]) : null);
-    html += `<div class="row" style="margin-top:16px"><button type="button" class="primary" id="devAdd">+ Добавить к прибору</button>${a3 ? `<button type="button" id="dev3d">${IC.d3}3D-модель</button>` : ''}</div>`;
+    const pd = list.filter(canPrincip);
+    html += `<div class="row" style="margin-top:16px"><button type="button" class="primary" id="devAdd">+ Добавить к прибору</button>${pd.length ? `<button type="button" id="devPr">${IC.pr}Принцип в 2D</button>` : ''}</div>`;
     $('#devItems').innerHTML = html;
-    if (a3) $('#dev3d').onclick = () => open3dFor(a3);
+    if (pd.length) $('#devPr').onclick = () => { if (pd.length === 1) openPrincip(pd[0]); else principSheet(pd); };
     $('#devAdd').onclick = () => addMenu({ section: list[0].section || '', device: list[0].device.trim() });
   }
   $('#devSearch').addEventListener('click', () => { if (curDev) openSearch({ type: 'device', name: curDev }); });
@@ -330,10 +329,10 @@
   }
   function materialSheet(id) {
     const d = docs.get(id); if (!d) return;
-    const note = d.kind === 'note', pend = B.hasOcr && B.ocrPending(d) && !B.inQueue(d.id), a3 = !note && M3 ? M3.analyze(d) : null;
+    const note = d.kind === 'note', pend = B.hasOcr && B.ocrPending(d) && !B.inQueue(d.id);
     openSheet(`<h3>${esc(d.name)}</h3><p class="sub">${metaOf(d, { dev: true, sec: true })}${pillsOf(d, { sec: true })}</p><div class="acts grid">
       ${act('open', IC.open, 'Открыть', '', 'primary')}${note ? act('edit', IC.edit, 'Изменить') : act('find', IC.q, 'Искать в нём')}
-      ${a3 ? (M3.store.byDoc(d.id) ? act('3d', IC.d3, 'Открыть 3D-модель', M3.store.byDoc(d.id).name, 'wide') : a3.ok ? act('3d', IC.d3, 'Создать 3D-принцип', `${a3.kind.toLowerCase()} — по данным документа`, 'wide') : act('3d', IC.d3, 'Создать 3D-принцип', 'вид прибора не узнан — выбрать', 'wide')) : ''}
+      ${canPrincip(d) ? act('pr', IC.pr, 'Принцип в 2D', d.princip ? `шагов: ${d.princip.steps.length}` : 'движение поверх картинки из документа', 'wide') : ''}
       ${act('move', IC.move, 'Раздел и прибор', [d.section || 'без раздела', d.device || 'без прибора'].join(' · '), 'wide')}
       ${note ? '' : act('ren', IC.edit, 'Переименовать', '', 'wide')}${pend ? act('ocr', IC.ocr, 'Распознать', 'сканы и картинки, в фоне', 'wide') : ''}
       ${d.src && B.native ? act('relink', IC.doc, 'Указать файл заново', d.missing ? 'файл переместили или переименовали' : d.src.path ? d.src.path + '/' + d.src.name : d.src.name, 'wide') : ''}
@@ -344,7 +343,7 @@
         if (a === 'open') closeThen(() => openMaterial(id));
         else if (a === 'edit') closeThen(() => openEditor(d));
         else if (a === 'find') openSearch({ type: 'doc', id, name: d.name }, true);
-        else if (a === '3d') open3dFor(a3);
+        else if (a === 'pr') closeThen(() => openPrincip(d));
         else if (a === 'move') placeSheet({ title: 'Раздел и прибор', docs: [d] });
         else if (a === 'ren') renameSheet(d);
         else if (a === 'ocr') { B.recognizeDoc(id); back(); toast('Распознаю в фоне — текст будет искаться вместе с остальным.', 'ok'); }
@@ -1086,13 +1085,13 @@
       <li><b>«+»</b> внизу — добавить файлы пачкой, папку, снимок, заметку или неисправность.</li>
       <li><b>Разделы</b> — вкладки под меню: «Давление», «Расход»… Удержите вкладку — переименовать, сдвинуть, удалить; «+» справа — новый раздел.</li>
       <li><b>Поиск</b> — вопрос своими словами: «как выставить ноль», «ошибка Е05». Откроется страница документа с подсветкой.</li>
-      <li><b>«⋯»</b> у материала — открыть, искать в нём, раздел и прибор, переименовать, 3D-модель, удалить.</li></ol>
+      <li><b>«⋯»</b> у материала — открыть, искать в нём, раздел и прибор, переименовать, принцип в 2D, удалить.</li></ol>
       <div class="help-ex"><small>Пример: смена на установке</small>Перепадчик выдаёт 21,75 мА → поиск «ток 21,75» → страница с аварийным сигналом → заметка «что сделали» к прибору.</div>`],
     ['Кнопки', `<h4>Меню под шапкой — слева направо</h4><ul>
       ${li(IC.cloud, '<b>Скачать по ссылке</b> — файл из интернета сразу в справочник: PDF, фото, текст, ссылка Яндекс Диска или Google Диска.')}
       ${li(IC.q, '<b>Поиск</b> — по всей библиотеке, с подсказками разделов и приборов.')}
       ${li(SVG_A(0), '<b>A− и A+</b> — мельче и крупнее: масштаб всего экрана, 90–130 %.')}
-      ${li(IC.d3, '<b>3D</b> — готовые модели приборов и создание модели по документу.')}
+      ${li(IC.pr, '<b>Принцип в 2D</b> — показать на картинке из документа, как работает прибор.')}
       ${li(IC.send, '<b>Отправить</b> — сделанное в справочнике файлом на другой телефон или в приложение; там же «Принять файл».')}
       ${li(SVG_GEAR, '<b>Настройки</b> — разделы, папки, распознавание, словарь синонимов, выгрузка текста.')}</ul>
       <h4>Справа вверху</h4><ul>${li(SVG_THEME, '<b>Тема</b> — тёмная или светлая; выбор запоминается.')}</ul>
@@ -1100,18 +1099,18 @@
     ['Поиск', `<h4>Что найдётся</h4><p>PDF с текстом, TXT, заметки — по содержимому, с разделом и страницей. Сканы и фото — после распознавания на телефоне, до него — по названию.</p>
       <h4>Искать в одном документе</h4><p><b>«⋯» → «Искать в нём»</b> или лупа в просмотре документа: открывается строка поиска, сверху — документ, ниже — его содержание. Нажмите раздел — откроется его страница, или пишите вопрос.</p>
       <h4>Если не нашлось</h4><p>Спросите другими словами или добавьте синоним в словарь (Настройки): «вольтаж = напряжение = V».</p>`],
-    ['3D', `<p class="help-lead">Модель прибора строится на телефоне без сети и без ИИ — по шаблону формы и числам из документа.</p>
-      <h4>Виды приборов</h4><p>Датчик давления, тепловой расходомер, датчик разности давлений с сужающим устройством (диафрагма, стабилизирующая диафрагма или Annubar), ультразвуковой расходомер, вихревой расходомер, стационарный газоанализатор (ИК, термокаталитический, электрохимический, ФИД).</p>
-      <h4>По любому документу</h4><p>«⋯» у документа → <b>«Создать 3D-принцип»</b>. Вид прибора узнаётся по тексту; если не узнан — выберите сами. Числа (диапазоны, пороги, токи, время установления, сообщения прибора) берутся из текста со страницами; чего нет — значение шаблона с пометкой <b>«не проверено»</b>. Размеры — шаблона, свои вводите во вкладке «Размеры».</p>
-      <h4>Где</h4><p>Кнопка <b>3D</b> в меню — готовые модели и все документы. Ещё — «⋯» у документа и кнопка «3D-модель» в карточке прибора.</p>
-      <h4>В модели</h4><p>Вращение пальцем, щипок — масштаб, <b>⛶</b> — на весь экран. Разнести, разрез, рентген, подписи; ползунок (перепад, скорость потока, концентрация) → ток и показания; неисправности на деталях; касание детали — найти её в справочнике. Во вкладке «Деталь» выберите узел из списка и нажмите «Крупно». В полном экране входной сигнал регулируется внизу.</p>
-      <h4>Каталоги Rosemount</h4><p>Если найдена таблица 3051CD, выберите код диапазона по маркировке. ВПИ сенсора и минимальная шкала берутся из выбранной строки. НПИ и ВПИ настройки задайте отдельно. Схема обвязки условная. Сверяйте исполнение и редакцию документа.</p>
-      <h4>Авторы библиотек</h4><p>3D и управление камерой — three.js r170 и OrbitControls, © 2010–2024 three.js authors (MIT, github.com/mrdoob/three.js). Чтение PDF — PDF.js, Mozilla Foundation (Apache 2.0). Распознавание сканов — Tesseract 5 (проект Tesseract OCR), PP-OCRv5 (PaddlePaddle) и ONNX Runtime (Microsoft).</p>`],
-    ['Обмен', `<h4>Отправить</h4><p>Кнопка <b>Отправить</b> собирает файл <b>.toir.json</b>: заметки и неисправности, разделы, словарь, 3D-модели и, по желанию, текст документов и сами файлы. Дальше — меню телефона: другой телефон, Telegram, почта.</p>
+    ['Принцип', `<p class="help-lead">Картинка — из вашего документа, движение поверх неё размечаете вы. Готовых моделей нет, по тексту прибор не достраивается.</p>
+      <h4>Как сделать</h4><ol><li>«⋯» у документа → <b>«Принцип в 2D»</b> → выберите страницу с рисунком.</li>
+      <li>Выберите инструмент и касайтесь картинки по точкам: <b>Поток</b> — движение по линии, <b>Импульс</b> — туда и обратно, <b>Зона</b> — мигающая область, <b>Подпись</b> — название детали. Линию и зону завершает «Готово».</li>
+      <li><b>Вырез</b> — два касания по углам: останется только рисунок. «Вся страница» возвращает лист.</li>
+      <li>Добавьте шаги с пояснением — у каждого может быть своя картинка.</li></ol>
+      <h4>Где хранится</h4><p>В самом документе: удалите документ — удалится и принцип. В файл обмена он уходит вместе с документом.</p>
+      <h4>Авторы библиотек</h4><p>Чтение PDF — PDF.js, Mozilla Foundation (Apache 2.0). Распознавание сканов — Tesseract 5 (проект Tesseract OCR), PP-OCRv5 (PaddlePaddle) и ONNX Runtime (Microsoft).</p>`],
+    ['Обмен', `<h4>Отправить</h4><p>Кнопка <b>Отправить</b> собирает файл <b>.toir.json</b>: заметки и неисправности, разделы, словарь и, по желанию, текст документов (с принципом в 2D) и сами файлы. Дальше — меню телефона: другой телефон, Telegram, почта.</p>
       <h4>Принять</h4><p>Такой файл открывает только справочник: «Отправить» → «Принять файл», «+» → «Файлы» или «Открыть с помощью → ТОиР» в APK.</p>
-      <h4>Ничего не стирается</h4><p>Новое добавляется. Если запись уже есть — остаётся более свежая правка. Разделы, словарь и модели дописываются.</p>`]
+      <h4>Ничего не стирается</h4><p>Новое добавляется. Если запись уже есть — остаётся более свежая правка. Разделы и словарь дописываются.</p>`]
   ];
-  const HELP_KEY = { main: 0, add: 0, buttons: 1, search: 2, '3d': 3, send: 4, link: 1 };
+  const HELP_KEY = { main: 0, add: 0, buttons: 1, search: 2, princip: 3, send: 4, link: 1 };
   const HELP_SEEN = 'toir-spravka';
   const helpSeen = () => { const v = store.get(HELP_SEEN, {}); return v && typeof v === 'object' ? v : {}; };
   function syncHow() { $('.how').classList.toggle('isNew', !helpSeen().main); }
@@ -1207,153 +1206,158 @@
   }
   $('#openLink').addEventListener('click', linkSheet);
 
-  /* ---------- 3D-модели: готовые и по документам ---------- */
-  function models3d() { return [...M3.BUILTIN, ...M3.store.list()]; }
-  const go3d = m => { location.href = m.builtin ? `3d.html?pribor=${encodeURIComponent(m.id)}` : `3d.html?model=${encodeURIComponent(m.id)}`; };
-  // модель, собранная прежней версией разбора документа, пересобирается (тот же id, введённые размеры остаются);
-  // картинок из документа ещё нет — берутся. Потом открывается 3D.
-  async function open3dModel(m) {
-    if (!m.builtin && m.docId && docs.get(m.docId)) {
-      const d = docs.get(m.docId), n = M3.upgrade(m, d);
-      if (n) {
-        if (!M3.store.add(n)) { toast('Не удалось сохранить обновление модели.', 'err'); return; }
-        try { localStorage.removeItem('toir-3d-pics-' + m.id); } catch (e) {}
-        m = n; toast('Модель обновлена по документу: конструкция и подписи деталей.', 'ok'); }
-      await pictures3d(m, d);
+  /* ---------- принцип в 2D: картинка из документа, движение поверх неё (js/princip.js) ---------- */
+  const canPrincip = d => !!PR && (d.kind === 'pdf' || d.kind === 'image');
+  const TOOLS = [['flow', 'Поток'], ['pulse', 'Импульс'], ['zone', 'Зона'], ['label', 'Подпись'], ['crop', 'Вырез']];
+  const TOOL_HINT = { flow: 'Касайтесь картинки вдоль пути — от начала к концу, потом «Готово».', pulse: 'Касайтесь картинки вдоль пути импульса, потом «Готово».', zone: 'Обведите область точками (не меньше трёх), потом «Готово».', label: 'Напишите подпись и коснитесь детали на картинке.', crop: 'Коснитесь двух противоположных углов рисунка.' };
+  let pr = null;   // { d, scene, i, edit, tool, c, pts, src, srcPage, play, t, raf, last }
+  function principSheet(only) {
+    const list = (Array.isArray(only) ? only : [...docs.values()].filter(canPrincip)).sort((a, b) => (b.princip ? 1 : 0) - (a.princip ? 1 : 0) || ru(a.name, b.name));
+    openSheet(`<h3>Принцип в 2D</h3><p class="sub">Картинка из документа и движение поверх неё. Выберите документ.</p>
+      ${list.length ? `<div class="plist">${list.map(d => `<div class="item" role="button" tabindex="0" data-p="${esc(d.id)}"><span class="badge pr">${IC.pr}</span><span class="tx"><b>${esc(d.name)}</b><span class="m">${d.princip ? `шагов: ${d.princip.steps.length}` : 'ещё не размечен'}</span></span>${IC.chev}</div>`).join('')}</div>` : '<div class="nothing">Документов с картинками пока нет — добавьте PDF или фото кнопкой «+».</div>'}`, sh => {
+      const go = e => { const r = e.target.closest('[data-p]'), d = r && docs.get(r.dataset.p); if (d) closeThen(() => openPrincip(d)); };
+      sh.addEventListener('click', go); sh.addEventListener('keydown', e => { if (e.key === 'Enter') go(e); });
+    }, { help: 'princip' });
+  }
+  $('#openPrincip').addEventListener('click', () => principSheet());
+
+  function openPrincip(d) {
+    const scene = PR.clean(d.princip, Math.max(1, (d.pages || []).length));
+    if (!scene) { pickPage(d, page => closeThen(() => startPrincip(d, { v: 1, steps: [{ page, box: null, text: '', marks: [] }] }, true))); return; }
+    startPrincip(d, scene, false);
+  }
+  function startPrincip(d, scene, edit) {
+    pr = { d, scene, i: 0, edit, tool: 'flow', c: 0, pts: [], src: null, srcPage: 0, play: !reduce(), t: 0, raf: 0, last: 0 };
+    $('#pName').textContent = d.name;
+    push('princip', () => { if (!pr) return; cancelAnimationFrame(pr.raf); pr = null; });
+    $('#princip').scrollTop = 0; showStep();
+  }
+  // выбор страницы: сначала — где в тексте речь о принципе или устройстве и есть рисунок, иначе — номер страницы
+  function pickPage(d, done) {
+    if (d.kind === 'image') { openSheet('<h3>Принцип в 2D</h3><p class="sub">Картинка — это фото.</p><div class="foot"><button type="button" class="primary" data-ok>Разметить</button></div>', sh => { sh.querySelector('[data-ok]').onclick = () => done(1); }); return; }
+    const n = d.pages.length, c = PR.candidates(d);
+    openSheet(`<h3>Картинка из документа</h3><p class="sub">«${esc(d.name)}», ${n} стр.${c.length ? ' Похоже, принцип и устройство — здесь:' : ' Страниц со словами «принцип действия» и рисунком не нашлось — укажите номер.'}</p>
+      ${c.length ? `<div class="pthumbs">${c.map(p => `<button type="button" data-pg="${p}"><canvas></canvas><span class="mono">с. ${p}</span></button>`).join('')}</div>` : ''}
+      <label class="lbl" for="prPage">Другая страница</label><div class="urlrow"><input id="prPage" type="number" inputmode="numeric" min="1" max="${n}" placeholder="1–${n}"><button type="button" class="primary" data-go>Взять</button></div>`, sh => {
+      const inp = sh.querySelector('#prPage');
+      const go = () => { const p = +inp.value; if (!Number.isInteger(p) || p < 1 || p > n) { toast(`Номер страницы — от 1 до ${n}.`, 'warn'); inp.focus(); return; } done(p); };
+      sh.querySelector('[data-go]').onclick = go; inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+      const th = [...sh.querySelectorAll('[data-pg]')]; th.forEach(b => { b.onclick = () => done(+b.dataset.pg); });
+      (async () => { for (const b of th) { if (!b.isConnected) return; try { const x = await B.pagePicture(d, +b.dataset.pg, 300); if (x) { const cv = b.querySelector('canvas'); cv.width = x.canvas.width; cv.height = x.canvas.height; cv.getContext('2d').drawImage(x.canvas, 0, 0); } } catch (e) {} } })();
+    }, { help: 'princip' });
+  }
+  const step = () => pr.scene.steps[pr.i];
+  async function showStep() {
+    const me = pr, st = step(); me.pts = []; renderPrincip();
+    if (me.srcPage !== st.page) {
+      me.src = null; let x = null;
+      try { x = await B.pagePicture(me.d, st.page); } catch (e) { console.warn(e); }
+      if (pr !== me || step() !== st) return;
+      if (!x) { $('#pText').textContent = 'Картинку показать не получилось — файла нет на устройстве или страница не читается.'; return; }
+      me.src = x.canvas; me.srcPage = st.page; me.auto = x.box;
     }
-    go3d(m);
+    if (!st.box) st.box = me.auto.slice();
+    layoutPrincip();
   }
-  // по документу: модель уже есть — открыть, нет — создать и открыть; вид не узнан — выбрать вручную
-  function open3dFor(a) {
-    if (!a) { toast('Для заметок 3D-модели нет.', 'warn'); return; }
-    const have = M3.store.byDoc(a.doc.id);
-    if (have) { open3dModel(have); return; }
-    if (!a.ok) { pickKind3d(a.doc); return; }
-    if (a.found.cdRanges) { chooseRange(a); return; }
-    make3d(a);
+  function layoutPrincip() {
+    if (!pr || !pr.src) return;
+    const b = step().box, a = ((b[2] - b[0]) * pr.src.width) / ((b[3] - b[1]) * pr.src.height), box = $('#pStage');
+    const w = Math.min(box.clientWidth || 360, innerHeight * 0.62 * a), dpr = Math.min(3, devicePixelRatio || 1), cv = $('#pCanvas');
+    cv.style.width = w + 'px'; cv.style.height = w / a + 'px'; cv.width = Math.max(1, Math.round(w * dpr)); cv.height = Math.max(1, Math.round(w / a * dpr));
+    pr.last = 0; cancelAnimationFrame(pr.raf); tick(performance.now());
   }
-  function chooseRange(a, old) {
-    const dp = M3.analyze(a.doc, 'pdt-koplanarnyj');
-    const rows = dp.found.cdRanges;
-    openSheet(`<h3>Исполнение 3051CD</h3><p class="sub">${esc(a.doc.name)} · ${esc(rows[0].src.split(',')[0])}. Укажите код по маркировке прибора. Обвязка и настройка 0…ВПИ условные.</p>
-      <label class="lbl" for="cdRange">Код · ВПИ · минимальная шкала</label>
-      <select id="cdRange" style="width:100%;min-height:44px;background:var(--deep);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px;font-size:16px">
-        <option value="">Выберите диапазон</option>
-        ${rows.map(r => `<option value="${r.code}">${r.code} · ${r.max} ${r.unit} · мин. ${r.min} ${r.unit}</option>`).join('')}
-      </select>
-      <div class="foot"><button type="button" data-other>Другой вид</button><button type="button" data-build class="primary" disabled>Создать 3D</button></div>`, sh => {
-      const field = sh.querySelector('#cdRange'), build = sh.querySelector('[data-build]');
-      field.onchange = () => { build.disabled = !field.value; };
-      build.onclick = () => { build.disabled = true; make3d(dp, old, field.value); };
-      sh.querySelector('[data-other]').onclick = () => pickKind3d(a.doc);
-    });
+  function tick(now) {
+    if (!pr || !pr.src || !step().box) return;
+    if (pr.last && pr.play) pr.t += Math.min(0.1, (now - pr.last) / 1000);
+    pr.last = now;
+    PR.draw($('#pCanvas'), pr.src, step(), pr.t, pr.edit && pr.pts.length ? { t: pr.tool, c: pr.c, pts: pr.pts } : null);
+    if (pr.play) pr.raf = requestAnimationFrame(tick);
   }
-  async function make3d(a, old, code) {
-    const m = M3.buildModel(a, code);
-    if (old && old.template === m.template) m.id = old.id;
-    if (!M3.store.add(m)) { const build = $('#sheet [data-build]'); if (build) build.disabled = false; toast('Сохранить модель не получилось — хранилище переполнено.', 'err'); return; }
-    if (old && m.id !== old.id) M3.store.remove(old.id);
-    await pictures3d(m, a.doc);
-    go3d(m);
+  const redraw = () => { if (!pr) return; cancelAnimationFrame(pr.raf); pr.last = 0; tick(performance.now()); };
+  async function savePrincip() {
+    const { d, scene } = pr, s = PR.clean(scene, Math.max(1, (d.pages || []).length));
+    if (!docs.has(d.id)) return;
+    if (s) d.princip = s; else delete d.princip;
+    d.changed = Date.now();
+    if (await B.update(d) === false) toast('Сохранить не получилось — хранилище переполнено.', 'err');
   }
-  // картинки устройства из документа (рисунок с подписями деталей, внешний вид) — рядом с моделью, на вкладке «Деталь»;
-  // цвет корпуса — по фото, если в модели его ещё нет. Чертёж с размерами имеет приоритет при параллельном OCR.
-  async function pictures3d(m, d) {
-    const KEYP = 'toir-3d-pics-' + m.id;
-    if (!B.docPictures || !m.picPages?.length) return;
-    try { if (JSON.parse(localStorage.getItem(KEYP) || '[]')?.length) return; } catch (e) { /* повторить */ }
-    toast('Беру рисунки устройства из документа…');
-    const drawing = m.picPages.find(p => /3051C Coplanar Flange Dimensional Drawing/i.test(d.pages?.[p - 1] || ''));
-    // Тяжёлый PDF и фоновый OCR делят вычислительные ресурсы. Если нужный
-    // чертёж найден, открываем его первым, без ожидания отрисовки обложки.
-    let pics = [], timeout;
-    try {
-      pics = await Promise.race([
-        B.docPictures(d, drawing ? [drawing] : m.picPages, 3),
-        new Promise(resolve => { timeout = setTimeout(() => resolve([]), drawing ? 20000 : 8000); })
-      ]);
-    } catch (e) { pics = []; }
-    finally { clearTimeout(timeout); }
-    // Не кэшировать таймаут. Следующее открытие повторит попытку.
-    if (!pics.length || !M3.store.get(m.id)) return;
-    const legendPages = new Set((m.docParts || []).filter(x => x.n || x.f).map(x => x.p));
-    pics.forEach(x => { x.cap = x.p === drawing ? 'Габаритный чертёж 3051C' : legendPages.has(x.p) ? 'Устройство (рисунок с подписями деталей)' : x.p === 1 ? 'Обложка документа' : 'Внешний вид'; });
-    const col = pics.find(x => x.color);
-    const tpl = M3.tplById(m.template);
-    if (col && !m.values.color && tpl) { m.values.color = { v: col.color.i, src: `по фото в документе, с. ${col.p} — преобладающий цвет; проверьте` }; M3.store.add(m); }
-    for (let n = pics.length; n > 0; n--) {   // не влезает в хранилище — меньше картинок
-      try { localStorage.setItem(KEYP, JSON.stringify(pics.slice(0, n).map(({ p, src, cap }) => ({ p, src, cap })))); break; } catch (e) {}
+  function renderPrincip() {
+    const n = pr.scene.steps.length, st = step();
+    $('#pMeta').textContent = pr.d.kind === 'image' ? 'фото' : `картинка — с. ${st.page} документа`;
+    $('#pMode').textContent = pr.edit ? 'Показать' : 'Разметить';
+    $('#pPg').textContent = `шаг ${pr.i + 1} из ${n}`; $('#pPrev').disabled = pr.i === 0; $('#pNext').disabled = pr.i === n - 1;
+    $('#pPlay').textContent = pr.play ? 'Пауза' : 'Пуск';
+    $('#pText').hidden = pr.edit; $('#pText').textContent = st.text || (st.marks.length ? '' : 'Разметки пока нет — нажмите «Разметить».');
+    $('#pCanvas').classList.toggle('edit', pr.edit);
+    const ed = $('#pEdit'); ed.hidden = !pr.edit; if (!pr.edit) { ed.innerHTML = ''; return; }
+    const line = pr.tool !== 'label' && pr.tool !== 'crop';
+    ed.innerHTML = `<div class="chips">${TOOLS.map(([t, l]) => `<button type="button" data-tool="${t}" aria-pressed="${t === pr.tool}">${l}</button>`).join('')}</div>
+      <div class="pcolors" role="group" aria-label="Цвет">${PR.COLORS.map((c, i) => `<button type="button" data-c="${i}" aria-label="Цвет ${i + 1}" aria-pressed="${i === pr.c}" style="--c:${c}"></button>`).join('')}</div>
+      ${pr.tool === 'label' ? '<input id="pLabel" maxlength="120" placeholder="Название детали" aria-label="Текст подписи">' : ''}
+      <p class="fhint">${TOOL_HINT[pr.tool]}</p>
+      <div class="row">${line ? '<button type="button" class="primary" data-a="done">Готово</button>' : ''}<button type="button" data-a="undo">Отменить</button>${pr.tool === 'crop' ? '<button type="button" data-a="whole">Вся страница</button>' : ''}</div>
+      <label class="lbl" for="pStepText">Что происходит на этом шаге</label><textarea id="pStepText" rows="3" maxlength="1000"></textarea>
+      <div class="row"><button type="button" data-a="same">+ Шаг на этой картинке</button>${pr.d.kind === 'pdf' ? '<button type="button" data-a="other">+ Шаг с другой картинкой</button>' : ''}<button type="button" class="danger" data-a="del">${n > 1 ? 'Удалить шаг' : 'Удалить принцип'}</button></div>`;
+    const ta = $('#pStepText'); ta.value = st.text;
+    ta.addEventListener('input', () => { st.text = ta.value; }); ta.addEventListener('change', () => { if (pr) savePrincip(); });
+  }
+  function goStep(i) { if (i < 0 || i >= pr.scene.steps.length) return; pr.i = i; pr.t = 0; showStep(); }
+  function addStep(page, box) {
+    if (pr.scene.steps.length >= PR.LIMIT.steps) { toast(`Не больше ${PR.LIMIT.steps} шагов.`, 'warn'); return; }
+    pr.scene.steps.splice(pr.i + 1, 0, { page, box, text: '', marks: [] }); goStep(pr.i + 1);
+  }
+  function addMark(m) {
+    const st = step(); if (st.marks.length >= PR.LIMIT.marks) { toast(`Не больше ${PR.LIMIT.marks} пометок на шаге.`, 'warn'); return; }
+    st.marks.push(m); pr.pts = []; savePrincip(); redraw();
+  }
+  $('#pMode').addEventListener('click', () => { if (!pr) return; pr.edit = !pr.edit; pr.pts = []; if (!pr.edit) savePrincip(); renderPrincip(); redraw(); });
+  $('#pPlay').addEventListener('click', () => { if (!pr) return; pr.play = !pr.play; $('#pPlay').textContent = pr.play ? 'Пауза' : 'Пуск'; redraw(); });
+  $('#pPrev').addEventListener('click', () => { if (pr) goStep(pr.i - 1); }); $('#pNext').addEventListener('click', () => { if (pr) goStep(pr.i + 1); });
+  $('#pCanvas').addEventListener('click', e => {
+    if (!pr || !pr.edit || !pr.src) return;
+    const r = e.currentTarget.getBoundingClientRect(), b = step().box, x = b[0] + (e.clientX - r.left) / r.width * (b[2] - b[0]), y = b[1] + (e.clientY - r.top) / r.height * (b[3] - b[1]);
+    if (pr.tool === 'label') {
+      const inp = $('#pLabel'), text = inp.value.trim(); if (!text) { toast('Сначала напишите подпись.', 'warn'); inp.focus(); return; }
+      inp.value = ''; addMark({ t: 'label', c: pr.c, pts: [[x, y]], text }); return;
     }
-  }
-  // выбор вида прибора: шаблоны формы. Модель того же документа другого вида заменяется.
-  function pickKind3d(d) {
-    const a = M3.analyze(d), have = M3.store.byDoc(d.id), cur = have ? have.template : a && a.ok ? a.template : '';
-    openSheet(`<h3>Вид прибора для 3D</h3><p class="sub">«${esc(d.name)}» — ${a && a.ok ? `по тексту похоже на «${esc(a.kind.toLowerCase())}»` : esc(a ? a.why : '')}. Модель строится по шаблону формы, числа — из документа со страницами, чего в нём нет — «не проверено».</p>
-      <div class="m3">${M3.TEMPLATES.map(t => `<div class="item" role="button" tabindex="0" data-tpl="${esc(t.id)}"><span class="badge d3">${IC.d3}</span><span class="tx"><b>${esc(t.kind)}</b><span class="m">${esc(KIND3D[t.id] || '')}${t.id === cur ? ' · сейчас' : ''}</span></span>${IC.chev}</div>`).join('')}</div>
-      <p class="fhint" style="margin-top:10px">Нет нужного вида — шаблоны формы добавляются в js/model3d/shablony.</p>`, sh => {
-      sh.addEventListener('click', e => {
-        const r = e.target.closest('[data-tpl]'); if (!r) return;
-        const id = r.dataset.tpl, old = M3.store.byDoc(d.id);
-        if (old && old.template === id && !(id === 'pdt-koplanarnyj' && a.found?.cdRanges)) { closeThen(() => open3dModel(old)); return; }
-        const b = M3.analyze(d, id); if (!b || !b.ok) { toast('Не получилось построить модель.', 'err'); return; }
-        if (id === 'pdt-koplanarnyj' && b.found.cdRanges) { chooseRange(b, old); return; }
-        closeThen(() => make3d(b, old));
-      });
-    });
-  }
-  const KIND3D = {
-    'pdt-koplanarnyj': 'перепад → ток 4–20 мА; сужающее устройство: диафрагма, стабилизирующая, Annubar',
-    'datchik-davleniya': 'давление → мембрана → ток 4–20 мА; штуцер, сенсорный блок, корпус электроники',
-    'rashodomer-uz': 'лучи между датчиками, разность времени по потоку и против',
-    'rashodomer-vihr': 'тело обтекания, вихревая дорожка, частота → расход',
-    'rashodomer-termo': 'нагреваемый термометр в потоке газа: мощность нагрева → массовый расход',
-    'gazoanalizator': 'диффузия газа к сенсору: ИК, термокаталитический, электрохимический, ФИД',
-    'termopreobrazovatel': 'гильза в потоке, ТС (сопротивление) или термопара (ЭДС) → преобразователь 4–20 мА',
-    'klapan-pozicioner': 'ток 4–20 мА → позиционер → давление в МИМ → ход штока → расход',
-    'manometr': 'давление разгибает трубку Бурдона (или растягивает сильфон) → сектор и трибка → стрелка на 270°'
-  };
-  function analyzeAll() {
-    const ok = [], none = [];
-    for (const d of docs.values()) { if (d.kind === 'note') continue; const a = M3.analyze(d); if (!a) continue; (a.ok ? ok : none).push(a); }
-    return { ok, none };
-  }
-  function sheet3d() {
-    if (!M3) { toast('Модуль 3D не загрузился.', 'err'); return; }
-    const ms = models3d(), an = analyzeAll();
-    const row = m => `<div class="item" role="button" tabindex="0" data-m="${esc(m.id)}"><span class="badge d3">${IC.d3}</span><span class="tx"><b>${esc(m.name)}</b><span class="m">${m.builtin ? `${esc(m.kind)} · встроенная` : `${esc((M3.tplById(m.template) || {}).short || '')} · по документу «${esc(m.doc)}»`}</span></span>${m.builtin ? IC.chev : `<button type="button" class="more" data-mdel="${esc(m.id)}" aria-label="Удалить модель ${esc(m.name)}">${IC.del}</button>`}</div>`;
-    const cand = a => { const have = M3.store.byDoc(a.doc.id), f = M3.summary(a); return `<div class="cand"><b>${esc(a.doc.name)}</b><div class="why">${a.found.cdRanges ? 'Каталог с несколькими исполнениями' : esc(a.kind)}${f.length ? ' · из документа: ' + f.map(x => `<span class="pill ok">${esc(x)}</span>`).join('') : ' · чисел в тексте не нашлось — значения шаблона «не проверено»'}</div><div class="row"><button type="button" class="${have ? '' : 'primary'}" data-mk="${esc(a.doc.id)}">${IC.d3}${have ? 'Открыть модель' : a.found.cdRanges ? 'Выбрать 3051CD' : 'Создать 3D-принцип'}</button><button type="button" data-kind="${esc(a.doc.id)}">Другой вид</button></div></div>`; };
-    const noneRow = a => `<div class="cand no"><b>${esc(a.doc.name)}</b><div class="why">${esc(a.why)}</div><div class="row"><button type="button" data-kind="${esc(a.doc.id)}">${IC.d3}${M3.store.byDoc(a.doc.id) ? 'Вид модели' : 'Выбрать вид'}</button>${M3.store.byDoc(a.doc.id) ? `<button type="button" data-mk="${esc(a.doc.id)}">Открыть модель</button>` : ''}</div></div>`;
-    openSheet(`<h3>3D-модели</h3><p class="sub">Модель строится на телефоне без сети — по шаблону формы и числам из документа. Чего нет в документе, помечено «не проверено».</p>
-      <p class="cap" style="margin:6px 2px">Готовые</p><div class="m3">${ms.map(row).join('')}</div>
-      <p class="cap" style="margin:14px 2px 6px">Создать по документу</p>
-      ${an.ok.length ? an.ok.map(cand).join('') : `<div class="nothing">${docs.size ? 'Вид прибора по тексту не узнан ни у одного документа — выберите его вручную ниже.' : 'Библиотека пуста — добавьте паспорт или руководство прибора кнопкой «+».'}</div>`}
-      ${an.none.length ? `<details class="more" style="margin-top:10px"${an.ok.length ? '' : ' open'}><summary><span><small>Вид не узнан · ${an.none.length}</small>Выбрать вид прибора вручную</span></summary>${an.none.map(noneRow).join('')}</details>` : ''}
-      <p class="fhint" style="margin-top:10px">Виды: ${M3.TEMPLATES.map(t => esc(t.kind.toLowerCase())).join('; ')}.</p>`, sh => {
-      sh.addEventListener('click', e => {
-        const del = e.target.closest('[data-mdel]');
-        if (del) {
-          e.stopPropagation();
-          if (!del.classList.contains('arm')) { del.classList.add('arm', 'danger'); del.setAttribute('aria-label', 'Точно удалить?'); toast('Нажмите ещё раз — модель удалится (документ останется).', 'warn'); return; }
-          M3.store.remove(del.dataset.mdel); toast('Модель удалена.', 'ok'); sheet3d(); return;
-        }
-        const kd = e.target.closest('[data-kind]'); if (kd) { const d = docs.get(kd.dataset.kind); if (d) pickKind3d(d); return; }
-        const mk = e.target.closest('[data-mk]'); if (mk) { open3dFor(M3.analyze(docs.get(mk.dataset.mk))); return; }
-        const r = e.target.closest('[data-m]'); if (r) { const m = models3d().find(x => x.id === r.dataset.m); if (m) open3dModel(m); }
-      });
-    }, { help: '3d' });
-  }
-  $('#open3d').addEventListener('click', sheet3d);
+    if (pr.pts.length >= PR.LIMIT.pts) return;
+    pr.pts.push([x, y]);
+    if (pr.tool === 'crop' && pr.pts.length === 2) {
+      const [p, q] = pr.pts, nb = [Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1])]; pr.pts = [];
+      if (nb[2] - nb[0] < 0.03 || nb[3] - nb[1] < 0.03) toast('Вырез слишком мал — коснитесь углов ещё раз.', 'warn');
+      else { step().box = nb; savePrincip(); layoutPrincip(); return; }
+    }
+    redraw();
+  });
+  $('#pEdit').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || !pr) return;
+    const st = step(), a = b.dataset.a;
+    if (b.dataset.tool) { pr.tool = b.dataset.tool; pr.pts = []; renderPrincip(); redraw(); }
+    else if (b.dataset.c) { pr.c = +b.dataset.c; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); redraw(); }
+    else if (a === 'done') { const need = PR.TYPES[pr.tool]; if (pr.pts.length < need) toast(`Нужно точек: не меньше ${need}.`, 'warn'); else addMark({ t: pr.tool, c: pr.c, pts: pr.pts }); }
+    else if (a === 'undo') { if (pr.pts.length) pr.pts.pop(); else if (st.marks.length) { st.marks.pop(); savePrincip(); } redraw(); }
+    else if (a === 'whole') { st.box = [0, 0, 1, 1]; pr.pts = []; savePrincip(); layoutPrincip(); }
+    else if (a === 'same') addStep(st.page, st.box.slice());
+    else if (a === 'other') pickPage(pr.d, page => closeThen(() => { if (pr) addStep(page, null); }));
+    else if (a === 'del') {
+      if (!b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = 'Точно удалить?'; return; }
+      pr.scene.steps.splice(pr.i, 1); savePrincip();
+      if (!pr.scene.steps.length) { back(); toast('Принцип удалён, документ остался.', 'ok'); return; }
+      goStep(Math.min(pr.i, pr.scene.steps.length - 1));
+    }
+  });
+  window.addEventListener('resize', () => { if (pr) layoutPrincip(); });
 
   /* ---------- отправить и принять: пакет .toir.json, слияние без стирания ---------- */
   const PACK = 'toir-obmen';
   const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`; };
   function mb(n) { return n > 1048576 ? `${(n / 1048576).toFixed(1).replace('.', ',')} МБ` : `${Math.max(1, Math.round(n / 1024))} КБ`; }
   function sendSheet() {
-    const all = [...docs.values()], notes = all.filter(d => d.kind === 'note').length, dcs = all.length - notes, mods = M3 ? M3.store.list().length : 0;
+    const all = [...docs.values()], notes = all.filter(d => d.kind === 'note').length, dcs = all.length - notes;
     const fileBytes = all.filter(d => d.kind !== 'note' && !d.src).reduce((s, d) => s + (d.size || 0), 0);
     openSheet(`<h3>Отправить и принять</h3><p class="sub">Сделанное в справочнике — одним файлом <b>.toir.json</b>. Открывает его только справочник; при приёме ничего не стирается — новое добавляется к тому, что уже есть.</p>
       <div class="acts" style="gap:6px">
-        <label class="chk"><input type="checkbox" checked disabled><span>Заметки и неисправности · ${notes}<small>а также разделы, словарь синонимов${mods ? `, 3D-модели · ${mods}` : ''}</small></span></label>
+        <label class="chk"><input type="checkbox" checked disabled><span>Заметки и неисправности · ${notes}<small>а также разделы, словарь синонимов</small></span></label>
         <label class="chk"><input type="checkbox" id="pkDocs" ${dcs ? 'checked' : 'disabled'}><span>Документы: текст для поиска · ${dcs}<small>названия, разделы, приборы, распознанный текст — на другом телефоне они найдутся поиском</small></span></label>
         <label class="chk"><input type="checkbox" id="pkFiles" ${dcs ? '' : 'disabled'}><span>Сами файлы документов<small>${fileBytes ? `около ${mb(fileBytes * 1.37)}${fileBytes > 5e6 ? ' — файл получится большим' : ''}` : 'файлы с телефона (APK) добавятся, если доступны'}</small></span></label>
       </div>
@@ -1374,9 +1378,8 @@
     }, { help: 'send' });
   }
   async function buildPack(opt) {
-    const b = await B.bundleDocs(opt), sizes = {};
-    if (M3) for (const m of [...M3.BUILTIN, ...M3.store.list()]) { const v = store.get('toir-3d-' + m.id, null); if (v) sizes[m.id] = v; }
-    return { app: 'toir-spravochnik', kind: PACK, version: 1, exported: new Date().toISOString(), sections, synonyms: b.synonyms, models3d: M3 ? M3.store.list() : [], sizes3d: sizes, docs: b.docs };
+    const b = await B.bundleDocs(opt);
+    return { app: 'toir-spravochnik', kind: PACK, version: 1, exported: new Date().toISOString(), sections, synonyms: b.synonyms, docs: b.docs };
   }
   async function exportPack(how, opt) {
     toast('Собираю файл…');
@@ -1405,11 +1408,8 @@
     let secN = 0; for (const x of data.sections || []) if (typeof x === 'string' && x.trim() && !sections.includes(x)) { sections.push(x); secN++; }
     if (secN) saveSections();
     const synN = B.mergeSynonyms(data.synonyms);
-    let modN = 0;
-    if (M3) for (const m of data.models3d || []) if (m && m.id && m.template && !M3.store.get(m.id)) { M3.store.add(m); modN++; }
-    for (const [id, v] of Object.entries(data.sizes3d || {})) if (store.get('toir-3d-' + id, null) === null) store.set('toir-3d-' + id, v);
     syncSections(); renderHome();
-    const parts = [st.added && `новых ${st.added}`, st.updated && `обновлено ${st.updated}`, st.same && `уже были ${st.same}`, st.files && `файлов ${st.files}`, secN && `разделов ${secN}`, synN && `синонимов ${synN}`, modN && `3D-моделей ${modN}`].filter(Boolean);
+    const parts = [st.added && `новых ${st.added}`, st.updated && `обновлено ${st.updated}`, st.same && `уже были ${st.same}`, st.files && `файлов ${st.files}`, secN && `разделов ${secN}`, synN && `синонимов ${synN}`].filter(Boolean);
     toast(`Принято${data.exported ? ` (файл от ${day(Date.parse(data.exported))})` : ''}: ${parts.join(', ') || 'ничего нового'}. Своё не стёрто.`, 'ok');
     return true;
   }
@@ -1435,7 +1435,7 @@
     if (top() === 'searchScreen' && sugOn) suggest();
   });
 
-  /* ---------- вход по ссылке: index.html?q=вопрос&pribor=прибор (из 3D-стенда, 3d.html) ---------- */
+  /* ---------- вход по ссылке: index.html?q=вопрос&pribor=прибор ---------- */
   function openFromLink() {
     const qs = new URLSearchParams(location.search), q0 = (qs.get('q') || '').trim();
     if (!q0) return;
@@ -1459,6 +1459,8 @@
   (async () => {
     const r = await B.init();
     syncSections(); renderHome();
+    // картинки прежних 3D-моделей (копии страниц документов) больше не нужны и занимают хранилище
+    try { Object.keys(localStorage).filter(x => x.startsWith('toir-3d-pics-')).forEach(x => localStorage.removeItem(x)); } catch (e) {}
     openFromLink();
     takeIncoming();
     if (r.synAdded) toast(`В ваш словарь синонимов добавлены новые строки из стандартного: ${r.synAdded}.`, 'ok');
